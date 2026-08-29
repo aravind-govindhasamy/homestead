@@ -7,11 +7,13 @@ import { createCharacter, animateCharacter } from './player.js';
 // ponytail: waypoint FSM, no navmesh/Yuka; add three-pathfinding when obstacles matter
 export const TASK_POINTS = {
   field: new THREE.Vector3(SPOTS.farm.x, 0, SPOTS.farm.z),
+  pasture: new THREE.Vector3(SPOTS.pasture ? SPOTS.pasture.x : -36, 0, SPOTS.pasture ? SPOTS.pasture.z : -10),
   hives: new THREE.Vector3(SPOTS.hives.x, 0, SPOTS.hives.z + 1.8),
   home: new THREE.Vector3(3, 0, 5),
   pond: new THREE.Vector3(SPOTS.pond.x, 0, SPOTS.pond.z + SPOTS.pond.r + 2.5),
   campfire: new THREE.Vector3(CAMPFIRE.x + 1.2, 0, CAMPFIRE.z + 1.2),
 };
+
 
 // daily schedule: [startHour, place, label] — work, breaks, leisure, sleep
 export const npcs = [
@@ -74,6 +76,19 @@ function currentBlock(schedule, dayTime) {
   return cur;
 }
 
+export function getNPCEmote(n) {
+  const s = n.status || '';
+  if (s.includes('sleep')) return '💤';
+  if (s.includes('walking')) return '🚶';
+  if (s.includes('crops')) return '🌾';
+  if (s.includes('hives')) return '🍯';
+  if (s.includes('breakfast') || s.includes('lunch') || s.includes('meal')) return '🥪';
+  if (s.includes('pond')) return '🪷';
+  if (s.includes('campfire') || s.includes('fire') || s.includes('chat')) return '🔥';
+  if (s.includes('survey') || s.includes('explor')) return '📐';
+  return '✨';
+}
+
 export function updateNPC(n, dt, dayTime) {
   const [, place, label] = currentBlock(n.schedule, dayTime);
   const target = TASK_POINTS[place];
@@ -90,6 +105,8 @@ export function updateNPC(n, dt, dayTime) {
   } else {
     n.status = label;
   }
+  n.emote = getNPCEmote(n);
   n.group.position.set(n.x, groundAt(n.x, n.z), n.z);
   animateCharacter(n, dt, speed);
 }
+

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { SIZE, WATER_LEVEL, SPOTS, terrainHeightAt } from './terrain.js';
+import { SIZE, WATER_LEVEL, SPOTS, terrainHeightAt, riverCenterX } from './terrain.js';
+
 
 // ---------- sky + lighting ----------
 export const sky = new Sky();
@@ -185,6 +186,58 @@ export function buildScenery() {
   water.position.set(SPOTS.pond.x, WATER_LEVEL, SPOTS.pond.z);
   group.add(water);
 
+  // ═════════════════════════════════════════════════════════════════
+  // ─── SCENIC FLOWING RIVER & WOODEN FOOTBRIDGES ───────────────────
+  // ═════════════════════════════════════════════════════════════════
+  const riverWaterMat = new THREE.MeshStandardMaterial({
+    color: 0x2478a0, transparent: true, opacity: 0.88, roughness: 0.05, metalness: 0.6,
+  });
+  
+  // Ribbon river geometry
+  const rSegs = 40;
+  const riverGeo = new THREE.PlaneGeometry(7.0, 110, 6, rSegs);
+  riverGeo.rotateX(-Math.PI / 2);
+  const rpos = riverGeo.attributes.position;
+  for (let i = 0; i < rpos.count; i++) {
+    const z = rpos.getZ(i);
+    const rx = riverCenterX(z);
+    rpos.setX(i, rpos.getX(i) + rx);
+    rpos.setY(i, WATER_LEVEL);
+  }
+  riverGeo.computeVertexNormals();
+  const riverMesh = new THREE.Mesh(riverGeo, riverWaterMat);
+  group.add(riverMesh);
+
+  // 2 Wooden Arch Footbridges Crossing Over the River
+  const bridgeMat = new THREE.MeshStandardMaterial({ color: 0x6e4a28, roughness: 0.95 });
+  const bridgeRailingMat = new THREE.MeshStandardMaterial({ color: 0x8a5d32, roughness: 0.9 });
+  
+  function addBridge(bz) {
+    const bx = riverCenterX(bz);
+    const by = terrainHeightAt(bx, bz) + 0.35;
+    const bG = new THREE.Group();
+    // Arch deck planks
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.22, 2.6), bridgeMat);
+    deck.position.set(0, 0.45, 0);
+    deck.castShadow = true;
+    bG.add(deck);
+    // Railings & Posts
+    for (const rz of [-1.2, 1.2]) {
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.12, 0.12), bridgeRailingMat);
+      topRail.position.set(0, 1.35, rz);
+      bG.add(topRail);
+      for (const px of [-3.8, -1.9, 0, 1.9, 3.8]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.1, 6), bridgeRailingMat);
+        post.position.set(px, 0.9, rz);
+        bG.add(post);
+      }
+    }
+    bG.position.set(bx, by, bz);
+    group.add(bG);
+  }
+  addBridge(18); // Bridge to farm
+  addBridge(-12); // Bridge to pasture
+
   // bench facing the pond
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x8a6a45, roughness: 1 });
   const benchY = terrainHeightAt(-15, -10.6);
@@ -292,31 +345,66 @@ export function buildScenery() {
   fireLight.position.set(CAMPFIRE.x, fy + 1, CAMPFIRE.z);
   group.add(flame, fireLight);
 
-  // beehives + bees
-  const hiveBody = new THREE.MeshStandardMaterial({ color: 0xf2ead3, roughness: 0.8 });
-  const hiveBand = new THREE.MeshStandardMaterial({ color: 0xd9a441, roughness: 0.8 });
-  for (let i = 0; i < 3; i++) {
-    const hx = SPOTS.hives.x - 1.5 + i * 1.5, hz = SPOTS.hives.z + (i % 2) * 1.2;
-    const hy = terrainHeightAt(hx, hz);
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.85, 0.8), hiveBody);
-    box.position.set(hx, hy + 0.65, hz); box.castShadow = true;
-    const band = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.16, 0.84), hiveBand);
-    band.position.set(hx, hy + 0.75, hz);
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.1, 0.92), hiveBand);
-    lid.position.set(hx, hy + 1.12, hz); lid.castShadow = true;
-    group.add(box, band, lid);
-  }
-  const beeMat = new THREE.MeshStandardMaterial({ color: 0xf2c14e, emissive: 0x604010, emissiveIntensity: 0.4 });
+  // ═════════════════════════════════════════════════════════════════
+  // ─── EXPANDED FOREST APIARY (Deep in North-East Woods) ───────────
+  // ═════════════════════════════════════════════════════════════════
+  const hiveBody = new THREE.MeshStandardMaterial({ color: 0xf5eedc, roughness: 0.8 });
+  const hiveBand = new THREE.MeshStandardMaterial({ color: 0xca8a04, roughness: 0.8 });
+  const tinRoofMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.85 });
+
+  // 8 Multi-Tiered Langstroth Bee Boxes
   for (let i = 0; i < 8; i++) {
-    const bee = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), beeMat);
-    bee.userData = { phi: rand(0, 7), r: rand(0.8, 2.2), w: rand(1.5, 3), cx: SPOTS.hives.x + rand(-1.5, 1.5), cz: SPOTS.hives.z + rand(-0.5, 1.5) };
+    const hx = SPOTS.hives.x - 5.0 + (i % 4) * 3.2;
+    const hz = SPOTS.hives.z - 3.0 + Math.floor(i / 4) * 4.5;
+    const hy = terrainHeightAt(hx, hz);
+
+    // Stand base
+    const stand = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.25, 0.9), woodMat);
+    stand.position.set(hx, hy + 0.15, hz);
+    // Brood box & Honey supers
+    const box1 = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.5, 0.85), hiveBody);
+    box1.position.set(hx, hy + 0.52, hz);
+    box1.castShadow = true;
+    const box2 = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.45, 0.85), hiveBand);
+    box2.position.set(hx, hy + 0.98, hz);
+    box2.castShadow = true;
+    // Metal protective roof
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.1, 0.96), tinRoofMat);
+    roof.position.set(hx, hy + 1.25, hz);
+    roof.castShadow = true;
+
+    group.add(stand, box1, box2, roof);
+  }
+
+  // Honey Barrels & Smoker Canister in Forest Apiary
+  const barrelMat = new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.8 });
+  for (const [bx, bz] of [[SPOTS.hives.x + 4.5, SPOTS.hives.z], [SPOTS.hives.x + 5.5, SPOTS.hives.z + 1.2]]) {
+    const by = terrainHeightAt(bx, bz);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.1, 10), barrelMat);
+    barrel.position.set(bx, by + 0.55, bz);
+    barrel.castShadow = true;
+    group.add(barrel);
+  }
+
+  // Bee swarm particles
+  const beeMat = new THREE.MeshStandardMaterial({ color: 0xf2c14e, emissive: 0x604010, emissiveIntensity: 0.5 });
+  bees.length = 0;
+  for (let i = 0; i < 20; i++) {
+    const bee = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 5), beeMat);
+    bee.userData = {
+      phi: rand(0, 7),
+      r: rand(1.2, 5.5),
+      w: rand(1.8, 4.0),
+      cx: SPOTS.hives.x + rand(-4, 4),
+      cz: SPOTS.hives.z + rand(-3, 3),
+    };
     bees.push(bee);
     group.add(bee);
   }
 
   // butterflies fluttering over the meadow by day
   const bfCols = [0xf2b5d4, 0xfff3c4, 0xa8d8ea, 0xffb347];
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 10; i++) {
     const bf = new THREE.Mesh(
       new THREE.SphereGeometry(0.09, 6, 5),
       new THREE.MeshStandardMaterial({ color: bfCols[i % 4], emissive: bfCols[i % 4], emissiveIntensity: 0.25 }));

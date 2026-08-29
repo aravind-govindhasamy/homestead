@@ -4,13 +4,16 @@ import * as THREE from 'three';
 export const SIZE = 140, SEGS = 160;
 export const WATER_LEVEL = -0.75;
 
-// areas flattened into the terrain so the house, farm, pond and hives sit naturally
+// areas flattened into the terrain so the houses, farm, pasture, pond and forest hives sit naturally
 export const SPOTS = {
   house: { x: 0, z: 0, r: 11, h: 0.3 },
-  farm: { x: -20, z: 15, r: 10, h: 0.4 },
-  pond: { x: -15, z: -20, r: 8, h: -2.2 },
-  hives: { x: 18, z: -18, r: 6, h: 0.5 },
+  duplex: { x: 30, z: 0, r: 24, h: 0.1 },
+  farm: { x: -24, z: 22, r: 18, h: 0.4 },
+  pasture: { x: -36, z: -10, r: 16, h: 0.3 },
+  pond: { x: -15, z: -25, r: 9, h: -2.2 },
+  hives: { x: 42, z: -42, r: 14, h: 0.6 },
 };
+
 
 function noise2(x, y) {
   const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
@@ -28,14 +31,41 @@ const smooth = (a, b, t) => {
   return x * x * (3 - 2 * x);
 };
 
+export function riverCenterX(z) {
+  return -12 + Math.sin(z * 0.07) * 7.5 + Math.cos(z * 0.03) * 2.5;
+}
+
 function baseHeight(x, z) {
   let h = valueNoise(x * 0.025 + 10, z * 0.025 + 10) * 7 + valueNoise(x * 0.09, z * 0.09) * 1.6 - 3.2;
-  for (const s of Object.values(SPOTS)) {
-    const w = smooth(1, 0.35, Math.hypot(x - s.x, z - s.z) / s.r);
+  
+  // Flatten for standard circular pads
+  for (const [name, s] of Object.entries(SPOTS)) {
+    if (name === 'duplex') continue; // Handled with rectangular box below
+    const w = smooth(1, 0.45, Math.hypot(x - s.x, z - s.z) / s.r);
     h = h + (s.h - h) * w;
   }
+
+  // Completely flatten terrain under the Villa and its grounds (28m x 36m estate)
+  const dxDup = Math.abs(x - SPOTS.duplex.x);
+  const dzDup = Math.abs(z - SPOTS.duplex.z);
+  if (dxDup < 20 && dzDup < 24) {
+    const edgeDist = Math.max(dxDup / 20, dzDup / 24);
+    const wDup = smooth(1, 0.7, edgeDist);
+    h = h + (SPOTS.duplex.h - h) * wDup;
+  }
+
+
+  // Carve winding river bed
+  const rx = riverCenterX(z);
+  const distToRiver = Math.abs(x - rx);
+  if (distToRiver < 5.0 && Math.hypot(x - SPOTS.house.x, z - SPOTS.house.z) > 12) {
+    const riverDepth = (1 - (distToRiver / 5.0) ** 2) * 1.4;
+    h = Math.min(h, -0.6 - riverDepth * 0.8);
+  }
+
   return h;
 }
+
 
 export const terrainGeo = new THREE.PlaneGeometry(SIZE, SIZE, SEGS, SEGS);
 terrainGeo.rotateX(-Math.PI / 2);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SIZE } from './terrain.js';
+import { SIZE, SPOTS } from './terrain.js';
 import { groundAt } from './house.js';
 
 // stylized low-poly character shared by player and NPCs
@@ -50,7 +50,15 @@ export function animateCharacter(ch, dt, speed) {
 
 export function createPlayer() {
   const ch = createCharacter(0x2a9d8f, 0x33415c, 0xf0c8a0, 0x3a2a1a);
-  const p = { ...ch, x: 4, z: 7, heading: 0 };
+  // Fresh games begin on the villa approach with a clear view of the entrance.
+  // Existing saves still restore their last position through save.js.
+  const p = {
+    ...ch,
+    x: SPOTS.duplex.x,
+    y: undefined,
+    z: SPOTS.duplex.z + 23,
+    heading: Math.PI,
+  };
   return p;
 }
 
@@ -72,7 +80,8 @@ export function updatePlayer(p, dt, input, camYaw) {
     while (d < -Math.PI) d += Math.PI * 2;
     p.heading += d * Math.min(1, dt * 12);
   }
-  p.group.position.set(p.x, groundAt(p.x, p.z), p.z);
+  p.y = groundAt(p.x, p.z, p.y);
+  p.group.position.set(p.x, p.y, p.z);
   p.group.rotation.y = p.heading;
   animateCharacter(p, dt, speed);
   return speed;

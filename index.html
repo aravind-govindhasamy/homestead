@@ -3,58 +3,252 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <!-- ws: needed for Vite HMR in dev; harmless in prod -->
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:" />
   <link rel="icon" href="data:," />
-  <title>Homestead</title>
+  <title>Homestead — 3D Living Sanctuary</title>
   <style>
-    :root { --panel: rgba(16, 20, 24, .72); --accent: #6fcf5f; }
-    body { margin: 0; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; color: #eef2f0; }
-    .panel {
-      position: fixed; z-index: 1; background: var(--panel); backdrop-filter: blur(10px);
-      border: 1px solid rgba(255,255,255,.08); border-radius: 14px; padding: 12px 14px;
-      font-size: 13px; user-select: none;
+    :root {
+      --panel: rgba(15, 23, 30, 0.78);
+      --panel-border: rgba(255, 255, 255, 0.12);
+      --accent: #6fcf5f;
+      --accent-glow: rgba(111, 207, 95, 0.35);
+      --text-main: #f0f6fc;
+      --text-muted: #94a3b8;
     }
-    #hud { top: 14px; left: 14px; }
-    #clockpane { top: 14px; right: 14px; text-align: right; }
-    #hint { bottom: 14px; left: 50%; transform: translateX(-50%); font-size: 12px; opacity: .85; white-space: nowrap; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      color: var(--text-main);
+      background: #090d12;
+      user-select: none;
+    }
+    .panel {
+      position: fixed;
+      z-index: 10;
+      background: var(--panel);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--panel-border);
+      border-radius: 16px;
+      padding: 14px 16px;
+      font-size: 13px;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+      transition: all 0.2s ease;
+    }
+    #hud { top: 14px; left: 14px; max-width: 320px; }
+    #clockpane { top: 14px; right: 14px; text-align: right; min-width: 210px; }
+    #hint {
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 12px;
+      opacity: 0.9;
+      white-space: nowrap;
+      padding: 8px 18px;
+    }
     #toast {
-      position: fixed; z-index: 2; top: 22%; left: 50%; transform: translateX(-50%);
-      background: var(--panel); backdrop-filter: blur(10px); border-radius: 12px;
-      padding: 10px 18px; font-size: 15px; opacity: 0; transition: opacity .25s; pointer-events: none;
+      position: fixed;
+      z-index: 50;
+      top: 18%;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 30, 0.9);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--panel-border);
+      border-radius: 14px;
+      padding: 12px 24px;
+      font-size: 15px;
+      font-weight: 500;
+      opacity: 0;
+      transition: opacity 0.25s, transform 0.25s;
+      pointer-events: none;
+      box-shadow: 0 10px 40px rgba(0,0,0,0.4);
     }
     button {
-      margin: 2px; padding: 5px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.15);
-      background: rgba(255,255,255,.07); color: #eef2f0; font-size: 12px; cursor: pointer;
+      margin: 2px;
+      padding: 6px 13px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-main);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
     }
-    button:hover { background: rgba(255,255,255,.16); }
-    button.active { background: var(--accent); border-color: var(--accent); color: #102410; font-weight: 600; }
-    #clock { font-size: 22px; font-weight: 600; letter-spacing: 1px; }
-    #day-label { font-size: 12px; opacity: .8; }
+    button:hover {
+      background: rgba(255, 255, 255, 0.18);
+      border-color: rgba(255, 255, 255, 0.28);
+      transform: translateY(-1px);
+    }
+    button:active { transform: translateY(0); }
+    button.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #0b1e0f;
+      font-weight: 600;
+      box-shadow: 0 0 14px var(--accent-glow);
+    }
+    #clock {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: 1.2px;
+      font-variant-numeric: tabular-nums;
+    }
+    #day-label { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
     #harvest { color: var(--accent); font-weight: 600; }
-    #npc-status { margin-top: 8px; opacity: .85; white-space: pre-line; line-height: 1.5; }
-    .row { margin-top: 6px; }
-    #title { font-weight: 700; font-size: 14px; margin-bottom: 6px; }
-    #mood { font-size: 18px; }
-    #energy-bar, #hunger-bar {
-      width: 130px; height: 7px; border-radius: 99px; background: rgba(255,255,255,.12);
-      margin: 4px 0 2px auto; overflow: hidden;
+    #npc-status {
+      margin-top: 10px;
+      color: #cbd5e1;
+      white-space: pre-line;
+      line-height: 1.55;
+      font-size: 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      padding-top: 8px;
+    }
+    .row { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+    #title {
+      font-weight: 700;
+      font-size: 15px;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    #fps-badge {
+      font-size: 11px;
+      font-weight: 600;
+      color: #a3e635;
+      background: rgba(163, 230, 53, 0.15);
+      padding: 2px 7px;
+      border-radius: 6px;
+    }
+    #mood { font-size: 18px; margin-left: 4px; }
+    .stat-bar {
+      width: 140px;
+      height: 7px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.12);
+      margin: 3px 0 2px auto;
+      overflow: hidden;
     }
     #energy-fill {
-      height: 100%; width: 100%; border-radius: 99px; transition: width .3s;
+      height: 100%;
+      width: 100%;
+      border-radius: 99px;
+      transition: width 0.3s;
       background: linear-gradient(90deg, #e4572e, #f3a712, var(--accent));
     }
     #hunger-fill {
-      height: 100%; width: 100%; border-radius: 99px; transition: width .3s;
+      height: 100%;
+      width: 100%;
+      border-radius: 99px;
+      transition: width 0.3s;
       background: linear-gradient(90deg, #db2b39, #f3a712, #c9d478);
     }
-    .bar-label { font-size: 10px; opacity: .55; text-align: right; margin-top: 4px; }
+    #harmony-fill {
+      height: 100%;
+      width: 100%;
+      border-radius: 99px;
+      transition: width 0.3s;
+      background: linear-gradient(90deg, #a855f7, #38bdf8, #4ade80);
+    }
+    .bar-label { font-size: 10px; color: var(--text-muted); text-align: right; margin-top: 4px; }
+    
+    /* Offline Chronicle Modal */
+    #offline-modal {
+      display: none;
+      position: fixed;
+      z-index: 100;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 90%;
+      max-width: 440px;
+      background: rgba(15, 23, 30, 0.92);
+      backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 20px;
+      padding: 22px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+      animation: modalFadeIn 0.3s ease;
+    }
+    @keyframes modalFadeIn {
+      from { opacity: 0; transform: translate(-50%, -46%); }
+      to { opacity: 1; transform: translate(-50%, -50%); }
+    }
+    .modal-title {
+      font-size: 18px;
+      font-weight: 700;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #ffd700;
+    }
+    .modal-time { font-size: 13px; color: #94a3b8; margin-bottom: 14px; }
+    .modal-section {
+      background: rgba(255, 255, 255, 0.05);
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 12px;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    .modal-btn {
+      width: 100%;
+      padding: 10px;
+      font-size: 14px;
+      background: var(--accent);
+      color: #0b1e0f;
+      font-weight: 700;
+      border: none;
+      border-radius: 12px;
+      cursor: pointer;
+      margin-top: 6px;
+    }
+    .modal-btn:hover { background: #82e872; }
+
+    /* Floating Overhead Emotes Container */
+    #overhead-container {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      pointer-events: none;
+      z-index: 5;
+      overflow: hidden;
+    }
+    .npc-tag {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      background: rgba(15, 23, 30, 0.75);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 20px;
+      padding: 3px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      transition: opacity 0.2s;
+    }
   </style>
 </head>
 <body>
+  <div id="overhead-container"></div>
+
   <div id="hud" class="panel">
-    <div id="title">🏡 Claude's Homestead</div>
+    <div id="title">
+      <span>🏡 My Homestead</span>
+      <span id="fps-badge">60 FPS</span>
+    </div>
     <div>
       <button id="mode-play" class="active">Play</button>
       <button id="mode-orbit">Orbit</button>
@@ -65,7 +259,11 @@
       <button id="save">Save</button>
       <button id="load">Load</button>
       <button id="mute">🔊</button>
-      <span id="gp-status" title="Press any button on your controller to connect" style="opacity:.6;font-size:12px;cursor:default"></span>
+      <button id="quality-btn" title="Toggle Graphics/Performance Preset">⚡ Balanced</button>
+      <button id="cam-view-btn" title="Toggle 1st Person / 3rd Person View (Key: V)">👁️ Smart FPV</button>
+      <button id="villa-tour" title="Jump through the villa's main rooms">🏛️ Villa Tour</button>
+      <button id="gp-test">🎮</button>
+      <span id="gp-status" style="opacity:.7;font-size:12px"></span>
     </div>
     <div id="sculpt-opts" class="row" hidden>
       <button id="brush-raise" class="active">Raise</button><button id="brush-lower">Lower</button>
@@ -75,18 +273,51 @@
     </div>
     <div id="npc-status"></div>
   </div>
+
+  <div id="fp-crosshair" style="display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:6px;height:6px;background:rgba(255,255,255,0.75);border-radius:50%;pointer-events:none;z-index:20;box-shadow:0 0 4px rgba(0,0,0,0.5)"></div>
+
+
   <div id="clockpane" class="panel">
     <div id="clock">08:00</div>
     <div id="day-label">Day 1 · <span id="mood">🙂</span></div>
     <div id="season-label" class="bar-label">Spring</div>
-    <div id="energy-bar"><div id="energy-fill"></div></div>
+    <div id="location-label" class="bar-label">Villa approach · Ground level</div>
+    
+    <div class="bar-label">Energy</div>
+    <div id="energy-bar" class="stat-bar"><div id="energy-fill"></div></div>
+    
     <div class="bar-label">Hunger</div>
-    <div id="hunger-bar"><div id="hunger-fill"></div></div>
-    <div style="margin-top:5px">Harvested: <span id="harvest">0</span> 🎃 · Fish: <span id="fish-count">0</span> 🎣 · <span id="farm-level" style="opacity:.7">Lv.1</span> 🌾</div>
+    <div id="hunger-bar" class="stat-bar"><div id="hunger-fill"></div></div>
+
+    <div class="bar-label">Work-Life Harmony 🌿</div>
+    <div id="harmony-bar" class="stat-bar"><div id="harmony-fill"></div></div>
+
+    <div style="margin-top:7px; font-size:12px;">
+      Harvested: <span id="harvest">0</span> 🎃 · Fish: <span id="fish-count">0</span> 🎣 · <span id="farm-level" style="opacity:.8">Lv.1</span> 🌾
+    </div>
   </div>
-  <div id="e-hint" style="position:fixed;z-index:2;bottom:58px;left:50%;transform:translateX(-50%);font-size:13px;background:rgba(16,20,24,.7);backdrop-filter:blur(8px);border-radius:20px;padding:6px 16px;pointer-events:none;transition:opacity .2s;opacity:0;border:1px solid rgba(255,255,255,.1)"></div>
-  <div id="hint" class="panel">WASD move · Shift run · drag look · E interact · drag to look</div>
+
+  <!-- Offline Chronicle Modal -->
+  <div id="offline-modal">
+    <div class="modal-title">🌅 While You Were Away...</div>
+    <div id="offline-time" class="modal-time">Away for 45 minutes · 3 In-Game Days</div>
+    <div id="offline-details" class="modal-section">
+      • Alice tended the farm and harvested crops.<br>
+      • Bob produced 3 jars of golden honey.<br>
+      • Charlie surveyed the property.<br>
+      • Biscuit guarded the porch and rested happily.
+    </div>
+    <div id="offline-rewards" class="modal-section" style="border-left: 3px solid var(--accent); color:#a7f3d0;">
+      ✨ Full energy restored & Harmony replenished!
+    </div>
+    <button id="offline-close-btn" class="modal-btn">Welcome Back 🌿</button>
+  </div>
+
+  <div id="e-hint" style="position:fixed;z-index:20;bottom:58px;left:50%;transform:translateX(-50%);font-size:13px;font-weight:600;background:rgba(15,23,30,0.85);backdrop-filter:blur(10px);border-radius:24px;padding:7px 18px;pointer-events:none;transition:opacity .2s;opacity:0;border:1px solid rgba(255,255,255,0.18);box-shadow:0 4px 20px rgba(0,0,0,0.4)"></div>
+  <div id="hint" class="panel">WASD move · Shift run · drag look · E interact</div>
+  <div id="gp-debug" style="display:none;position:fixed;z-index:30;bottom:70px;right:14px;background:rgba(0,0,0,.88);color:#fff;font-size:11px;font-family:monospace;padding:12px;border-radius:10px;min-width:220px;max-height:260px;overflow:auto"></div>
   <div id="toast"></div>
+
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>
