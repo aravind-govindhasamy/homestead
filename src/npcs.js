@@ -1,112 +1,67 @@
 import * as THREE from 'three';
 import { SPOTS } from './terrain.js';
-import { CAMPFIRE } from './environment.js';
-import { groundAt } from './house.js';
-import { createCharacter, animateCharacter } from './player.js';
+import { groundAt, slide } from './collide.js';
+import { field, steer } from './nav.js';
+import { createCharacter, animateCharacter, settle, turnTo } from './player.js';
 
-// ponytail: waypoint FSM, no navmesh/Yuka; add three-pathfinding when obstacles matter
+export const BENCH = { x: SPOTS.pond.x + 10.6, z: SPOTS.pond.z };
+export const CAMPFIRE = { x: 10.5, z: 11.5 };
 export const TASK_POINTS = {
-  field: new THREE.Vector3(SPOTS.farm.x, 0, SPOTS.farm.z),
-  pasture: new THREE.Vector3(SPOTS.pasture ? SPOTS.pasture.x : -36, 0, SPOTS.pasture ? SPOTS.pasture.z : -10),
-  hives: new THREE.Vector3(SPOTS.hives.x, 0, SPOTS.hives.z + 1.8),
-  home: new THREE.Vector3(3, 0, 5),
-  pond: new THREE.Vector3(SPOTS.pond.x, 0, SPOTS.pond.z + SPOTS.pond.r + 2.5),
-  campfire: new THREE.Vector3(CAMPFIRE.x + 1.2, 0, CAMPFIRE.z + 1.2),
+  field: [SPOTS.farm.x + 1.5, SPOTS.farm.z - 3.4], shed: [SPOTS.pasture.x + 6, SPOTS.pasture.z + 3], hives: [SPOTS.hives.x, SPOTS.hives.z + 1.6],
+  home: [0, 3.4], pond: [BENCH.x + 1, BENCH.z + 3], campfire: [CAMPFIRE.x, CAMPFIRE.z],
 };
+const PLACE = { field: 'the field', shed: 'the cow shed', hives: 'the hives', home: 'home', pond: 'the pond', campfire: 'the campfire' };
 
-
-// daily schedule: [startHour, place, label] — work, breaks, leisure, sleep
+// daily schedule: [startHour, place, doing, emote]
 export const npcs = [
-  {
-    name: 'Alice', role: 'farmer', shirt: 0xc94f7c, hair: 0x5a3825,
-    schedule: [
-      [6, 'field', 'tending the crops'],
-      [12, 'home', 'lunch at home'],
-      [13.5, 'field', 'tending the crops'],
-      [17, 'pond', 'relaxing by the pond'],
-      [19.5, 'campfire', 'sitting at the campfire'],
-      [21.5, 'home', 'sleeping'],
-    ],
-  },
-  {
-    name: 'Bob', role: 'beekeeper', shirt: 0x4f7cc9, hair: 0x2b2b2b,
-    schedule: [
-      [7, 'hives', 'checking the hives'],
-      [12, 'campfire', 'lunch by the fire'],
-      [13.5, 'hives', 'checking the hives'],
-      [17.5, 'campfire', 'unwinding at the fire'],
-      [20.5, 'home', 'sleeping'],
-    ],
-  },
-  {
-    name: 'Charlie', role: 'builder', shirt: 0x8a6a30, hair: 0x7a6050,
-    schedule: [
-      [7, 'home', 'having breakfast'],
-      [8.5, 'hives', 'exploring the property'],
-      [12.5, 'campfire', 'lunch break'],
-      [13.5, 'field', 'surveying the land'],
-      [17.5, 'pond', 'relaxing by the pond'],
-      [20.5, 'campfire', 'evening chat'],
-      [22.5, 'home', 'sleeping'],
-    ],
-  },
-].map((n, i) => {
-  const ch = createCharacter(n.shirt, 0x3b4252, 0xf0c8a0, n.hair);
-  return { ...n, ...ch, x: 3 + i * 2, z: 5, status: '', rel: 0 };
-});
+  { name: 'Selvi', role: 'farmer', look: { top: 0xc8415f, bottom: 0x2f8f6b, trim: 0xf2c14e, wear: 'saree' },
+    schedule: [[6, 'field', 'tending the crops', '🌾'], [12, 'home', 'having lunch at home', '🍛'], [13.5, 'field', 'tending the crops', '🌾'], [17, 'pond', 'resting by the pond', '🪷'], [19.5, 'campfire', 'sitting at the campfire', '🔥'], [21.5, 'home', 'sleeping', '💤']] },
+  { name: 'Murugan', role: 'beekeeper', look: { top: 0xf4f1e6, bottom: 0xfbfaf4, trim: 0x2f7d4f, wear: 'veshti', skin: 0x7d5036 },
+    schedule: [[6.5, 'shed', 'feeding the cows', '🐄'], [9, 'hives', 'checking the hives', '🍯'], [12, 'home', 'having lunch at home', '🍛'], [13.5, 'hives', 'checking the hives', '🍯'], [17.5, 'campfire', 'unwinding at the fire', '🔥'], [20.5, 'home', 'sleeping', '💤']] },
+  { name: 'Karthik', role: 'builder', look: { top: 0xe0912f, bottom: 0x3d4a63, wear: 'trousers', skin: 0x8a5a3c, hat: 0xd9b56a },
+    schedule: [[7, 'home', 'having breakfast', '☕'], [8.5, 'shed', 'mending the cow shed', '🔨'], [12.5, 'campfire', 'taking a lunch break', '🍛'], [13.5, 'field', 'measuring the land', '📐'], [17.5, 'pond', 'resting by the pond', '🪷'], [20.5, 'campfire', 'chatting by the fire', '🔥'], [22.5, 'home', 'sleeping', '💤']] },
+].map((n, i) => ({ ...n, ...createCharacter(n.look), i, x: -1.6 + i * 1.6, z: 3.4, y: undefined, heading: 0, status: '', emote: '✨', rel: 0 }));
 
-// context-aware small talk for the E key
+export const SAY = {
+  'tending the crops': ['Water early, before the sun gets strong.', 'The marigolds keep some of the pests away.', 'Good soil first. Everything else follows.'],
+  'feeding the cows': ['They know the sound of my bucket.', 'Fresh straw, clean water, and she is happy.'],
+  'checking the hives': ['Walk slowly here and the bees will ignore you.', 'More flowers this season, so more honey.'],
+  'having breakfast': ['Filter coffee first, then work.', 'Come in, there are hot idlis.'],
+  'having lunch at home': ['Sit down, there is plenty of sambar.', 'Eat before you go back out in this heat.'],
+  'taking a lunch break': ['Ten minutes in the shade, then back to it.'],
+  'mending the cow shed': ['A new layer of palm thatch keeps it cool inside.', 'Measure twice. Wood is not cheap.'],
+  'measuring the land': ['A level string line saves a lot of argument later.', 'Have you seen the courtyard in the new house? It lets the hot air out.'],
+  'resting by the pond': ['The breeze is best at this hour.', 'I saw a kingfisher here yesterday.'],
+  fire: ['Come and sit a while.', 'You can see so many stars from here.'],
+};
 export function getGreeting(n) {
-  const s = n.status;
-  if (s.includes('sleep')) return `${n.name} is fast asleep. 💤`;
-  if (s.includes('walking')) return `${n.name}: "Can't chat — ${s.replace('walking', 'heading')}!"`;
-  if (s.includes('crops')) return `${n.name}: "The crops are coming along beautifully this year."`;
-  if (s.includes('hives')) return `${n.name}: "The bees are happy today. That means good honey."`;
-  if (s.includes('breakfast')) return `${n.name}: "Morning! Nothing starts the day like a good meal."`;
-  if (s.includes('explor') || s.includes('survey')) return `${n.name}: "Always looking for what to build next."`;
-  if (s.includes('lunch')) return `${n.name}: "Pull up a seat, there's plenty!"`;
-  if (s.includes('pond')) return `${n.name}: "Nothing beats the pond at this hour."`;
-  if (s.includes('fire') || s.includes('chat')) return `${n.name}: "Come sit by the fire a while."`;
-  return `${n.name}: "Lovely day on the homestead, isn't it?"`;
+  if (n.status === 'sleeping') return `${n.name} is fast asleep 💤`;
+  if (n.status.startsWith('walking')) return `${n.name}: “On my way to ${n.status.slice(11)}. Walk with me!”`;
+  const lines = SAY[n.status] || SAY.fire; n.line = ((n.line ?? -1) + 1) % lines.length;
+  return `${n.name}: “${lines[n.line]}”`;
 }
 
-function currentBlock(schedule, dayTime) {
-  let cur = schedule[schedule.length - 1]; // before first block = still last night's block
-  for (const b of schedule) if (dayTime >= b[0]) cur = b;
-  return cur;
-}
-
-export function getNPCEmote(n) {
-  const s = n.status || '';
-  if (s.includes('sleep')) return '💤';
-  if (s.includes('walking')) return '🚶';
-  if (s.includes('crops')) return '🌾';
-  if (s.includes('hives')) return '🍯';
-  if (s.includes('breakfast') || s.includes('lunch') || s.includes('meal')) return '🥪';
-  if (s.includes('pond')) return '🪷';
-  if (s.includes('campfire') || s.includes('fire') || s.includes('chat')) return '🔥';
-  if (s.includes('survey') || s.includes('explor')) return '📐';
-  return '✨';
-}
-
-export function updateNPC(n, dt, dayTime) {
-  const [, place, label] = currentBlock(n.schedule, dayTime);
-  const target = TASK_POINTS[place];
-  const dx = target.x - n.x, dz = target.z - n.z;
-  const dist = Math.hypot(dx, dz);
+const block = (schedule, h) => { let cur = schedule[schedule.length - 1]; for (const b of schedule) if (h >= b[0]) cur = b; return cur; };
+// spread people around a shared spot, so they don't stand inside each other
+const SPREAD = [[-1.5, 0.4], [1.5, 0.4], [0, -1.6]];
+export function updateNPC(n, dt, dayTime, player) {
+  const [, place, doing, emote] = block(n.schedule, dayTime), base = TASK_POINTS[place], [tx, tz] = [base[0] + SPREAD[n.i][0], base[1] + SPREAD[n.i][1]];
+  n.y ??= groundAt(n.x, n.z);
+  const dx = tx - n.x, dz = tz - n.z, dist = Math.hypot(dx, dz), arrived = n.place === place && dist < 1.4;
   let speed = 0;
-
-  if (dist > 0.6) {
-    speed = 3;
-    n.x += (dx / dist) * speed * dt;
-    n.z += (dz / dist) * speed * dt;
-    n.group.rotation.y = Math.atan2(dx, dz);
-    n.status = `walking to ${place}`;
-  } else {
-    n.status = label;
-  }
-  n.emote = getNPCEmote(n);
-  n.group.position.set(n.x, groundAt(n.x, n.z), n.z);
+  if (dist > (arrived ? 1.4 : 0.35)) {
+    const talking = player && Math.hypot(player.x - n.x, player.z - n.z) < 1.3;
+    n.place = null; n.status = `walking to ${PLACE[place]}`; n.emote = '🚶';
+    if (!talking) {
+      speed = 2.6;
+      const near = Math.hypot(base[0] - n.x, base[1] - n.z) < 2.6, [sx, sz] = near ? [dx / dist, dz / dist] : steer(field(place, ...base), n.x, n.z, ...base), ox = n.x, oz = n.z;
+      n.y = slide(n, sx * speed * dt, sz * speed * dt, n.y);
+      turnTo(n, Math.atan2(sx, sz), dt * 8);
+      // close enough: something is standing on the exact spot
+      if (Math.hypot(n.x - ox, n.z - oz) < speed * dt * 0.3) { n.stuck = (n.stuck || 0) + dt; if (n.stuck > 1 && near) n.place = place; if (n.stuck > 4) { [n.x, n.z] = base; n.y = groundAt(...base); n.stuck = 0; } } else n.stuck = 0;
+    }
+  } else { n.place = place; n.status = doing; n.emote = emote; if (player && Math.hypot(player.x - n.x, player.z - n.z) < 3) turnTo(n, Math.atan2(player.x - n.x, player.z - n.z), dt * 5); else if (place === 'campfire') turnTo(n, Math.atan2(-SPREAD[n.i][0], -SPREAD[n.i][1]), dt * 3); }
+  n.y = groundAt(n.x, n.z, n.y);
+  settle(n, dt);
   animateCharacter(n, dt, speed);
 }
-

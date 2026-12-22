@@ -8,7 +8,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node test/smoke.mjs",
-    "test:e2e": "node test/e2e.mjs"
+    "test:e2e": "node test/e2e.mjs",
+    "perf": "node test/perf.mjs",
+    "bake": "node tools/bake-house.mjs"
   },
   "dependencies": {
     "three": "^0.166.0"

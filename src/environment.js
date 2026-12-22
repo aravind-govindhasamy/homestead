@@ -1,745 +1,221 @@
 import * as THREE from 'three';
-import { Sky } from 'three/addons/objects/Sky.js';
-import { SIZE, WATER_LEVEL, SPOTS, terrainHeightAt, riverCenterX } from './terrain.js';
+import { SIZE, WATER_LEVEL, SPOTS, BRIDGES, terrainHeightAt, riverCenterX, laneDist, setTerrainSeason } from './terrain.js';
+import { addSolid, addTop, inPlot } from './collide.js';
+import { piece, fuse, bar, LOOKS } from './batch.js';
+import { plantMany, windTime } from './plants.js';
+import { addLamp } from './lamps.js';
+import { CAMPFIRE, BENCH } from './npcs.js';
 
+// ---------- sky, sun and moon ----------
+const C = h => new THREE.Color(h), lerp3 = (out, a, b, c, dusk, day) => out.copy(a).lerp(b, dusk).lerp(c, day);
+const SKY = { top: [C(0x0a1130), C(0x3a4f92), C(0x3b86dc)], low: [C(0x1b2547), C(0xf6a56a), C(0xcfe6f5)], cloud: [C(0x1a2344), C(0xf3b79a), C(0xffffff)] }, STORM = C(0x8c97a5);
+const skyU = { top: { value: C(0) }, low: { value: C(0) }, glow: { value: C(0) }, dir: { value: new THREE.Vector3(0, 1, 0) }, disc: { value: 1 } };
+export const sky = new THREE.Mesh(new THREE.SphereGeometry(420, 32, 16), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false, uniforms: skyU,
+  vertexShader: 'varying vec3 v; void main(){ v = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform vec3 top, low, glow, dir; uniform float disc; varying vec3 v;
+    void main(){ vec3 d = normalize(v); float h = clamp(d.y, 0.0, 1.0), s = max(dot(d, dir), 0.0);
+      vec3 c = mix(low, top, pow(h, 0.55)); c += glow * (pow(s, 6.0) * 0.35 + pow(s, 60.0) * 0.4); c += glow * smoothstep(0.9992, 0.9996, s) * disc * 2.0;
+      gl_FragColor = vec4(c, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+}));
+sky.renderOrder = -10; sky.frustumCulled = false;
 
-// ---------- sky + lighting ----------
-export const sky = new Sky();
-sky.scale.setScalar(2000);
-sky.material.uniforms.turbidity.value = 6;
-sky.material.uniforms.rayleigh.value = 1.8;
-sky.material.uniforms.mieCoefficient.value = 0.004;
-sky.material.uniforms.mieDirectionalG.value = 0.85;
+// one light does both jobs: sun by day, moon by night
+export const sun = new THREE.DirectionalLight(0xffffff, 3);
+sun.castShadow = true; sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.06;
+const SPAN = 42;
+Object.assign(sun.shadow.camera, { left: -SPAN, right: SPAN, top: SPAN, bottom: -SPAN, near: 10, far: 190 });
+export const hemi = new THREE.HemisphereLight(0xffffff, 0x9a7a58, 1);
 
-export const sun = new THREE.DirectionalLight(0xfff1dc, 3);
-sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.camera.left = sun.shadow.camera.bottom = -60;
-sun.shadow.camera.right = sun.shadow.camera.top = 60;
-sun.shadow.camera.far = 250;
-sun.shadow.bias = -0.0004;
-
-export const moon = new THREE.DirectionalLight(0x93a7cc, 0);
-export const hemi = new THREE.HemisphereLight(0xbfd9ff, 0x4a5d35, 0.5);
-
-const sunDir = new THREE.Vector3();
-const _goldenColor = new THREE.Color(0xff7020);
-export const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
-export function getSeason(day) { return Math.floor(((day - 1) % 120) / 30); }
-
-export function updateDay(dayTime, scene) {
-  const angle = ((dayTime - 6) / 24) * Math.PI * 2; // sunrise at 6
-  sunDir.set(Math.cos(angle), Math.sin(angle), 0.35).normalize();
-  sky.material.uniforms.sunPosition.value.copy(sunDir);
-  sun.position.copy(sunDir).multiplyScalar(90);
-  const dayness = Math.max(0, sunDir.y);
-  // golden hour: sun turns orange near the horizon (dawn and dusk)
-  const golden = Math.max(0, 1 - Math.abs(sunDir.y) * 7) * (1 - weather.rain * 0.5);
-  sun.color.set(0xfff1dc).lerp(_goldenColor, golden * 0.75);
-  sky.material.uniforms.rayleigh.value = 1.8 + golden * 2.0;
-  const clear = 1 - weather.rain * 0.6;
-  sun.intensity = 3 * dayness * clear;
-  moon.intensity = 0.3 * Math.max(0, 1 - dayness * 4);
-  moon.position.set(-sunDir.x * 80, Math.max(25, -sunDir.y * 80), -sunDir.z * 80);
-  hemi.intensity = (0.12 + 0.55 * dayness) * (1 - weather.rain * 0.25);
-  sky.material.uniforms.turbidity.value = 6 + weather.rain * 14;
-  // morning mist peaks just after sunrise (hour ~7), dissipates by 9
-  const mistFactor = Math.max(0, 1 - Math.abs(dayTime - 7) / 2) * Math.min(1, dayness * 5) * (1 - weather.rain * 0.8);
-  scene.fog.near = Math.max(3, 80 - mistFactor * 77);
-  scene.fog.far = 320 - weather.rain * 150 - mistFactor * 150;
-  // fog color: night dark → dawn/dusk amber → midday blue-white
-  const dawnDusk = Math.max(0, 1 - Math.abs(sunDir.y) * 5) * 0.75;
-  const dayFogColor = new THREE.Color(0xbfd4e0).lerp(new THREE.Color(0xffcca0), dawnDusk);
-  scene.fog.color.lerpColors(new THREE.Color(0x0a0e1c), dayFogColor, dayness * (1 - weather.rain * 0.3));
-  return dayness;
-}
-
-export function configureRenderer(renderer) {
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.65;
-}
-
-// ---------- scenery ----------
-const dummy = new THREE.Object3D();
-const rand = (a, b) => a + Math.random() * (b - a);
-
-function clearOfSpots(x, z, pad = 3) {
-  return Object.values(SPOTS).every(s => Math.hypot(x - s.x, z - s.z) > s.r + pad);
-}
-
-function scatter(count, place, filter = null) {
-  let placed = 0, guard = count * 40;
-  while (placed < count && guard-- > 0) {
-    const x = rand(-SIZE / 2 + 6, SIZE / 2 - 6), z = rand(-SIZE / 2 + 6, SIZE / 2 - 6);
-    const y = terrainHeightAt(x, z);
-    const ok = filter ? filter(x, y, z) : y > WATER_LEVEL + 0.4 && clearOfSpots(x, z);
-    if (ok) place([x, y, z], placed++);
-  }
-}
-
-// dynamic bits driven by updateEnvironment
-let waterGeo, clouds = [], bees = [], butterflies = [], birds = [],
-  fireflies, fireflyBase, starsMat, flame, fireLight;
-let rainPts, rainVel = [];
-let snowPts, snowVel = [], snowDrift = [];
-let seasonalPts, seasonalVel = [], seasonalDrift = []; // leaves in autumn, petals in spring
-let leafMat, grassInstMat; // updated each frame for seasonal color
-let torchLights = []; // {pl: PointLight, fl: flame mesh} — path torches
-let aurora; // aurora borealis mesh, winter nights only
-let shootStar, shootStarTimer = rand(40, 120), shootStarT = -1; // shooting star state
-export const CAMPFIRE = new THREE.Vector3(8.5, 0, 8.5);
-
+export const SEASONS = ['Summer', 'Southwest Monsoon', 'Northeast Monsoon', 'Cool season'];
+export const getSeason = day => (Math.floor((day - 1) / 30) + 3) % 4;   // day 1 is in the cool season
 // ponytail: coin-flip weather, no fronts or forecast; add a pressure sim never
-export const weather = { rain: 0, target: 0, timer: 20 };
+export const weather = { rain: 0, target: 0, timer: 60 };
+const RAIN_CHANCE = [0.08, 0.3, 0.5, 0.12];
+
+const sunDir = new THREE.Vector3(), lightDir = new THREE.Vector3(), drawnDir = new THREE.Vector3(), at = new THREE.Vector3(1e6, 0, 0);
+const SUN = [C(0xff9a55), C(0xfff0d6)], MOON = C(0x9db4e8), day3 = [C(0x4a5c94), C(0xe8c3ae), C(0xd8ecff)];
+let shadowAge = 9;
+// indoors 0..1 lifts the fill light, because no daylight bounces off the walls here
+export function updateDay(dt, hour, scene, renderer, p, indoors, flash) {
+  const a = (hour - 6) / 24 * Math.PI * 2; sunDir.set(Math.cos(a), Math.sin(a), 0.42).normalize();
+  const up = sunDir.y, day = THREE.MathUtils.smoothstep(up, 0, 0.32), dusk = THREE.MathUtils.smoothstep(up, -0.22, 0.02), rain = weather.rain, dark = 1 - rain * 0.45;
+  lerp3(skyU.top.value, ...SKY.top, dusk, day).lerp(STORM, rain * 0.6 * dusk).multiplyScalar(dark);
+  lerp3(skyU.low.value, ...SKY.low, dusk, day).lerp(STORM, rain * 0.6 * dusk).multiplyScalar(dark);
+  skyU.glow.value.copy(SUN[0]).lerp(SUN[1], day).multiplyScalar(dusk * (1 - rain)); skyU.dir.value.copy(sunDir);
+  clouds.material.color.copy(lerp3(_c, ...SKY.cloud, dusk, day)).lerp(STORM, rain * 0.7);
+  const isSun = up > 0.015;
+  lightDir.copy(sunDir); if (!isSun) lightDir.set(-sunDir.x, Math.max(0.35, -sunDir.y), 0.42).normalize();
+  sun.color.copy(isSun ? _c.copy(SUN[0]).lerp(SUN[1], day) : MOON);
+  sun.intensity = (isSun ? 3.1 * THREE.MathUtils.smoothstep(up, 0.015, 0.22) + 0.02 : 1.15 * THREE.MathUtils.smoothstep(-up, 0, 0.2) + 0.02) * (1 - rain * 0.65);
+  lerp3(hemi.color, ...day3, dusk, day);
+  hemi.intensity = (2.3 - 0.1 * dusk + 0.4 * day) * (1 - rain * 0.12) * (1 + indoors * 0.45) + flash * 4;
+  scene.fog.color.copy(skyU.low.value).lerp(skyU.top.value, 0.12);
+  const mist = Math.max(0, 1 - Math.abs(hour - 6.7) / 1.6);
+  scene.fog.near = 60 - mist * 45 - rain * 25; scene.fog.far = 260 - mist * 90 - rain * 90;
+  // Shadows only change when the sun has moved a little or the player has walked on, so the map is redrawn then and not every frame.
+  shadowAge += dt;
+  if (at.distanceTo(_v.set(p.x, p.y, p.z)) > 5 || (shadowAge > 1 && lightDir.angleTo(drawnDir) > 0.008)) { at.copy(_v); drawnDir.copy(lightDir); shadowAge = 0; renderer.shadowMap.needsUpdate = true; }
+  sun.target.position.copy(at); sun.position.copy(at).addScaledVector(drawnDir, 95);
+  return day;
+}
+const _c = C(0), _v = new THREE.Vector3();
+
+// ---------- seeded scatter: the land looks the same on every visit ----------
+let seed = 7;
+const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+const rand = (a, b) => a + rnd() * (b - a);
+const taken = [];
+const open = (x, z, pad) => !inPlot(x, z, 3) && laneDist(x, z) > 1.5 + pad && terrainHeightAt(x, z) > WATER_LEVEL + 0.55 && Math.abs(x) < SIZE / 2 - 3 && Math.abs(z) < SIZE / 2 - 3;
+const clear = (x, z, pad) => open(x, z, pad) && ['house', 'farm', 'pasture', 'pond', 'hives'].every(k => Math.hypot(x - SPOTS[k].x, z - SPOTS[k].z) > SPOTS[k].r * 0.96 + pad) && Math.hypot(x - CAMPFIRE.x, z - CAMPFIRE.z) > 4;
+function scatter(n, gap, sizes, ok = clear) {
+  const out = [];
+  for (let tries = n * 40; out.length < n && tries--;) {
+    const x = rand(-SIZE / 2, SIZE / 2), z = rand(-SIZE / 2, SIZE / 2);
+    if (!ok(x, z, gap > 1 ? 1 : 0) || gap && taken.some(t => Math.hypot(t[0] - x, t[1] - z) < gap)) continue;
+    if (gap) taken.push([x, z]);
+    out.push([x, terrainHeightAt(x, z), z, rand(...sizes), rand(0, 6.28)]);
+  }
+  return out;
+}
+const solidTrunks = (list, r) => list.forEach(([x, y, z, s]) => addSolid([x - r * s, y - 1, z - r * s, x + r * s, y + 3, z + r * s]));
+
+let grass, outside, shrubs, water, clouds, stars, flies, bees, flutter, birds, rain, flames;
+const PLAIN = [0x9ba152, 0x629940, 0x58943f, 0x7da04a];
+const GRASS_TINT = [0xb7ad5c, 0x7fb04c, 0x74aa48, 0x9ab457];
+export const setDetail = k => { grass.count = Math.floor(grass.userData.all * k); grass.visible = k > 0; flutter.visible = k > 0; };
+
+const waterMaterial = () => {
+  const m = new THREE.MeshPhongMaterial({ color: 0x2f7f8f, specular: 0xbfd8e8, shininess: 90, transparent: true, opacity: 0.84 });
+  m.onBeforeCompile = s => {
+    s.uniforms.uT = windTime;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = position.xz;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vW; uniform float uT;').replace('#include <normal_fragment_maps>', `
+      vec2 w = vec2(cos(vW.x * 1.7 + uT * 1.1) + 0.6 * cos(vW.x * 3.1 - vW.y * 2.3 + uT * 1.9), cos(vW.y * 1.9 - uT * 0.9) + 0.6 * cos(vW.y * 3.7 + vW.x * 1.3 - uT * 1.6)) * 0.07;
+      normal = normalize((viewMatrix * vec4(normalize(vec3(w.x, 1.0, w.y)), 0.0)).xyz);
+      diffuseColor.rgb += 0.035 * smoothstep(0.5, 1.6, sin(vW.x * 0.9 + vW.y * 0.4 + uT * 0.7) * sin(vW.y * 2.3 - vW.x * 0.7 - uT * 1.3) + sin(vW.y * 0.6 + uT * 0.4));`);
+  };
+  return m;
+};
+const dots = (n, size, color, f) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(Array.from({ length: n }, (_, i) => f(i)).flat(), 3)); const p = new THREE.Points(g, new THREE.PointsMaterial({ color, size, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false })); p.frustumCulled = false; return p; };
 
 export function buildScenery() {
-  const group = new THREE.Group();
+  const g = new THREE.Group(), parts = [], h = terrainHeightAt, wood = 0x7a5535;
+  // --- plants ---
+  const palms = scatter(46, 4.5, [0.8, 1.25]), neems = scatter(26, 6, [0.9, 1.5]), mangoes = scatter(12, 7, [0.9, 1.3]);
+  // palms along the pond and the lanes, where people really plant them
+  for (const [x, z] of [[-26, -30], [-24, -34], [-4.6, -33], [-5, -19.5], [8, 26], [16, 29.5], [28, 31], [-1.5, 25], [9, 16.5], [14.5, 14]]) if (open(x, z, 0.4)) palms.push([x, h(x, z), z, 0.95 + (x * 7 % 3) * 0.08, x]);
+  const bananas = [...scatter(16, 2.2, [0.9, 1.3]), ...[[-8.5, -4], [-8.7, -1.6], [-8.5, 1], [9.4, -5.5], [9.8, -3.2]].map(([x, z], i) => [x, h(x, z), z, 1 + i % 3 * 0.12, i])].filter(b => h(b[0], b[2]) > WATER_LEVEL + 0.4);
+  solidTrunks(palms, 0.18); solidTrunks(neems, 0.26); solidTrunks(mangoes, 0.32); solidTrunks(bananas, 0.13);
+  g.add(plantMany('coconut', palms, { bend: 0.004 }), plantMany('neem', neems, { bend: 0.002 }), plantMany('mango', mangoes, { bend: 0.0015 }), plantMany('banana', bananas, { bend: 0.012 }));
+  const bloom = [0xe0455e, 0xf7c22c, 0xf4f1ea, 0xe86aa6, 0xf08a2c];
+  shrubs = plantMany('shrub', scatter(80, 1.6, [0.6, 1.2]).map((s, i) => [...s, bloom[i % 5]]), { bend: 0.03 });
+  grass = plantMany('grass', scatter(14000, 0, [0.7, 1.4], (x, z) => open(x, z, 0.1) && Math.hypot(x, z) > 9 && !(Math.abs(x - SPOTS.farm.x) < 9.5 && Math.abs(z - SPOTS.farm.z) < 7)).map(s => [...s, 0xffffff]), { bend: 0.22, cast: false, tilt: 0.12 });
+  grass.userData.all = grass.count; grass.frustumCulled = false;
+  g.add(shrubs, grass, plantMany('rock', scatter(34, 2, [0.4, 1.3])));
 
-  // trees
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6e4f30, roughness: 1 });
-  leafMat = new THREE.MeshStandardMaterial({ color: 0x4e7d33, roughness: 0.9 });
-  const pineMat = new THREE.MeshStandardMaterial({ color: 0x3c6b3a, roughness: 0.9 });
-  const N_ROUND = 70, N_PINE = 50;
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.3, 2.2, 6), trunkMat, N_ROUND + N_PINE);
-  const canopies = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.5, 1), leafMat, N_ROUND);
-  const pines = new THREE.InstancedMesh(new THREE.ConeGeometry(1.3, 3.4, 7), pineMat, N_PINE);
-  trunks.castShadow = canopies.castShadow = pines.castShadow = true;
-  let t = 0;
-  scatter(N_ROUND, ([x, y, z], i) => {
-    const s = rand(0.8, 1.5);
-    dummy.position.set(x, y + 1.1 * s, z); dummy.scale.setScalar(s); dummy.rotation.set(0, rand(0, 7), 0);
-    dummy.updateMatrix(); trunks.setMatrixAt(t++, dummy.matrix);
-    dummy.position.y = y + (2 + rand(0.4, 0.9)) * s; dummy.updateMatrix();
-    canopies.setMatrixAt(i, dummy.matrix);
-  });
-  scatter(N_PINE, ([x, y, z], i) => {
-    const s = rand(0.7, 1.4);
-    dummy.position.set(x, y + 1.1 * s, z); dummy.scale.setScalar(s); dummy.rotation.set(0, rand(0, 7), 0);
-    dummy.updateMatrix(); trunks.setMatrixAt(t++, dummy.matrix);
-    dummy.position.y = y + 3 * s; dummy.updateMatrix();
-    pines.setMatrixAt(i, dummy.matrix);
-  });
-  trunks.count = t;
-  group.add(trunks, canopies, pines);
-
-  // a few hand-placed trees framing the house
-  for (const [tx, tz, s] of [[9.5, -5, 1.3], [-9, -6.5, 1.1], [11.5, 3, 0.9]]) {
-    const ty = terrainHeightAt(tx, tz);
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.32, 2.4 * s, 6), trunkMat);
-    trunk.position.set(tx, ty + 1.2 * s, tz); trunk.castShadow = true;
-    const canopy = new THREE.Mesh(new THREE.IcosahedronGeometry(1.7 * s, 1), leafMat);
-    canopy.position.set(tx, ty + 2.9 * s, tz); canopy.castShadow = true;
-    group.add(trunk, canopy);
+  // --- water ---
+  const river = new THREE.PlaneGeometry(9, 140, 1, 90).rotateX(-Math.PI / 2), rp = river.attributes.position;
+  for (let i = 0; i < rp.count; i++) rp.setXYZ(i, rp.getX(i) + riverCenterX(rp.getZ(i)), WATER_LEVEL, rp.getZ(i));
+  water = new THREE.Mesh(fuse(piece(river, 0xffffff), piece(new THREE.CircleGeometry(SPOTS.pond.r - 0.2, 40), 0xffffff, [SPOTS.pond.x, WATER_LEVEL + 0.004, SPOTS.pond.z], [-Math.PI / 2, 0, 0])), waterMaterial());
+  water.receiveShadow = true; g.add(water);
+  for (let i = 0; i < 16; i++) { const a = i * 2.4, r = 2.6 + (i % 5) * 0.9, x = SPOTS.pond.x + Math.cos(a) * r, z = SPOTS.pond.z + Math.sin(a) * r; if (Math.abs(x - riverCenterX(z)) < 3) continue;
+    parts.push(piece(new THREE.CircleGeometry(0.34 + (i % 3) * 0.08, 12, 0.3, 5.7), i % 2 ? 0x4b8a45 : 0x5d9d4f, [x, WATER_LEVEL + 0.03, z], [-Math.PI / 2, 0, a]));
+    if (i % 3 === 0) for (let k = 0; k < 6; k++) parts.push(piece(new THREE.ConeGeometry(0.06, 0.24, 5), k % 2 ? 0xf5a9c4 : 0xe880ab, [x + Math.cos(k * 1.05) * 0.08, WATER_LEVEL + 0.14, z + Math.sin(k * 1.05) * 0.08], [Math.sin(k * 1.05) * 0.5, 0, -Math.cos(k * 1.05) * 0.5])); }
+  // --- plank bridges, with banks you can walk up from ---
+  for (const bz of BRIDGES) {
+    const bx = riverCenterX(bz), L = 5.2, ya = Math.max(h(bx - L, bz), WATER_LEVEL + 0.3), yb = Math.max(h(bx + L, bz), WATER_LEVEL + 0.3), y = t => ya + (yb - ya) * t + Math.sin(t * Math.PI) * 0.55, n = 26;
+    for (let i = 0; i < n; i++) { const t = (i + 0.5) / n, x = bx - L + t * L * 2; parts.push(piece(new THREE.BoxGeometry(L * 2 / n - 0.03, 0.09, 2.3), i % 2 ? 0x8a6240 : 0x7d5838, [x, y(t), bz])); addTop([x - L / n - 0.02, y(t) - 0.1, bz - 1.2, x + L / n + 0.02, y(t) + 0.045, bz + 1.2]); }
+    for (const s of [-1.12, 1.12]) { for (let i = 0; i < 6; i++) { const t0 = i / 6, t1 = (i + 1) / 6, X = t => bx - L + t * L * 2; parts.push(bar([X(t0), y(t0) + 0.85, bz + s], [X(t1), y(t1) + 0.85, bz + s], 0.045, wood)); parts.push(bar([X(t0 + 0.08), y(t0) - 0.3, bz + s], [X(t0 + 0.08), y(t0) + 0.92, bz + s], 0.05, wood)); }
+      addSolid([bx - L + 0.5, -3, bz + s - 0.06, bx + L - 0.5, Math.max(ya, yb) + 1.4, bz + s + 0.06]); }
   }
-
-  // grass tufts everywhere the ground is grassy
-  const N_GRASS = 4200;
-  grassInstMat = new THREE.MeshStandardMaterial({ color: 0x69a144, roughness: 1 });
-  const grassMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(0.07, 0.45, 4), grassInstMat, N_GRASS);
-  const gCol = new THREE.Color();
-  scatter(N_GRASS, ([x, y, z], i) => {
-    dummy.position.set(x, y + 0.16, z);
-    dummy.scale.set(1, rand(0.6, 1.6), 1);
-    dummy.rotation.set(rand(-0.15, 0.15), rand(0, 7), rand(-0.15, 0.15));
-    dummy.updateMatrix(); grassMesh.setMatrixAt(i, dummy.matrix);
-    gCol.setHSL(0.26, 0.3, rand(0.45, 0.75)); // multiplied with base green
-    grassMesh.setColorAt(i, gCol);
-  }, (x, y, z) =>
-    y > 0 && y < 4 &&
-    Math.hypot(x - SPOTS.pond.x, z - SPOTS.pond.z) > SPOTS.pond.r + 1 &&
-    Math.hypot(x - SPOTS.house.x, z - SPOTS.house.z) > 8);
-  group.add(grassMesh);
-
-  // rocks
-  const rocks = new THREE.InstancedMesh(
-    new THREE.DodecahedronGeometry(0.7),
-    new THREE.MeshStandardMaterial({ color: 0x8d8880, roughness: 1 }), 28);
-  rocks.castShadow = true;
-  scatter(28, ([x, y, z], i) => {
-    dummy.position.set(x, y + 0.15, z);
-    dummy.scale.set(rand(0.5, 1.6), rand(0.35, 0.9), rand(0.5, 1.6));
-    dummy.rotation.set(rand(0, 3), rand(0, 3), rand(0, 3));
-    dummy.updateMatrix(); rocks.setMatrixAt(i, dummy.matrix);
-  });
-  group.add(rocks);
-
-  // flowers
-  const flowers = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.09, 6, 5),
-    new THREE.MeshStandardMaterial({ roughness: 0.7 }), 220);
-  const petals = [0xe4572e, 0xf3a712, 0xa8c686, 0xdb2b39, 0xf5e960];
-  scatter(220, ([x, y, z], i) => {
-    dummy.position.set(x, y + 0.08, z); dummy.scale.setScalar(rand(0.7, 1.4));
-    dummy.rotation.set(0, 0, 0); dummy.updateMatrix();
-    flowers.setMatrixAt(i, dummy.matrix);
-    flowers.setColorAt(i, new THREE.Color(petals[i % petals.length]));
-  });
-  group.add(flowers);
-
-  // pond water (rippled each frame in updateEnvironment)
-  waterGeo = new THREE.CircleGeometry(SPOTS.pond.r - 0.3, 40);
-  const water = new THREE.Mesh(waterGeo,
-    new THREE.MeshStandardMaterial({ color: 0x2a6888, transparent: true, opacity: 0.88, roughness: 0.04, metalness: 0.55, envMapIntensity: 1.2 }));
-  water.rotation.x = -Math.PI / 2;
-  water.position.set(SPOTS.pond.x, WATER_LEVEL, SPOTS.pond.z);
-  group.add(water);
-
-  // ═════════════════════════════════════════════════════════════════
-  // ─── SCENIC FLOWING RIVER & WOODEN FOOTBRIDGES ───────────────────
-  // ═════════════════════════════════════════════════════════════════
-  const riverWaterMat = new THREE.MeshStandardMaterial({
-    color: 0x2478a0, transparent: true, opacity: 0.88, roughness: 0.05, metalness: 0.6,
-  });
-  
-  // Ribbon river geometry
-  const rSegs = 40;
-  const riverGeo = new THREE.PlaneGeometry(7.0, 110, 6, rSegs);
-  riverGeo.rotateX(-Math.PI / 2);
-  const rpos = riverGeo.attributes.position;
-  for (let i = 0; i < rpos.count; i++) {
-    const z = rpos.getZ(i);
-    const rx = riverCenterX(z);
-    rpos.setX(i, rpos.getX(i) + rx);
-    rpos.setY(i, WATER_LEVEL);
+  // --- stone bench by the pond ---
+  const by = h(BENCH.x, BENCH.z); parts.push(piece(new THREE.BoxGeometry(0.6, 0.14, 2.2), 0xb9ab97, [BENCH.x, by + 0.46, BENCH.z]), ...[-0.8, 0.8].map(s => piece(new THREE.BoxGeometry(0.5, 0.62, 0.3), 0xa39684, [BENCH.x, by + 0.12, BENCH.z + s])));
+  addSolid([BENCH.x - 0.3, by - 1, BENCH.z - 1.1, BENCH.x + 0.3, by + 0.53, BENCH.z + 1.1]);
+  // --- campfire with log seats ---
+  const fy = h(CAMPFIRE.x, CAMPFIRE.z);
+  for (let i = 0; i < 9; i++) parts.push(piece(new THREE.DodecahedronGeometry(0.17), i % 2 ? 0x8b8379 : 0x9d948a, [CAMPFIRE.x + Math.cos(i * 0.7) * 0.55, fy + 0.08, CAMPFIRE.z + Math.sin(i * 0.7) * 0.55]));
+  for (const r of [0.4, 1.5, 2.6]) parts.push(bar([CAMPFIRE.x - Math.cos(r) * 0.4, fy + 0.1, CAMPFIRE.z - Math.sin(r) * 0.4], [CAMPFIRE.x + Math.cos(r) * 0.4, fy + 0.18, CAMPFIRE.z + Math.sin(r) * 0.4], 0.07, 0x4a3324));
+  for (const [dx, dz] of [[-2.3, 0.9], [2.3, 0.9], [0, -2.5]]) { const x = CAMPFIRE.x + dx, z = CAMPFIRE.z + dz; parts.push(piece(new THREE.CylinderGeometry(0.24, 0.27, 0.4, 10), 0x8a6240, [x, h(x, z) + 0.2, z])); addSolid([x - 0.22, fy - 1, z - 0.22, x + 0.22, h(x, z) + 0.42, z + 0.22]); }
+  addSolid([CAMPFIRE.x - 0.5, fy - 1, CAMPFIRE.z - 0.5, CAMPFIRE.x + 0.5, fy + 0.7, CAMPFIRE.z + 0.5]);
+  // --- fires and lane lamps share one mesh of flames ---
+  const burn = [[CAMPFIRE.x, fy + 0.5, CAMPFIRE.z, 1]];
+  addLamp(CAMPFIRE.x, fy + 1, CAMPFIRE.z, { color: 0xff9a4d, reach: 15, power: 26, flicker: true });
+  for (const [x, z] of [[1.9, 13], [5.5, 20.5], [16.5, 23.6], [28, 26.4], [35, 24.5], [-13.5, 20.4], [8.3, 1.5], [7.4, -11], [-24.5, -11.4], [35.5, -40]]) {
+    const y = h(x, z); parts.push(piece(new THREE.CylinderGeometry(0.05, 0.07, 1.5, 6), wood, [x, y + 0.75, z]), piece(new THREE.CylinderGeometry(0.13, 0.05, 0.12, 8), 0xb8573a, [x, y + 1.54, z]));
+    burn.push([x, y + 1.7, z, 0.36]); addLamp(x, y + 1.9, z, { color: 0xffa658, reach: 11, power: 13, flicker: true }); addSolid([x - 0.06, y - 1, z - 0.06, x + 0.06, y + 1.5, z + 0.06]);
   }
-  riverGeo.computeVertexNormals();
-  const riverMesh = new THREE.Mesh(riverGeo, riverWaterMat);
-  group.add(riverMesh);
+  flames = new THREE.InstancedMesh(fuse(piece(new THREE.ConeGeometry(0.28, 0.85, 8), 0xff7a1f), piece(new THREE.ConeGeometry(0.15, 0.5, 7), 0xffd76a, [0, -0.08, 0.09])), LOOKS.glow, burn.length); flames.userData.at = burn; flames.frustumCulled = false; g.add(flames);
+  // --- bee boxes ---
+  const boxes = ['#f3ead2', '#4169e1', '#f2c14e', '#5fa37a'];
+  for (let i = 0; i < 8; i++) { const x = SPOTS.hives.x - 4.8 + (i % 4) * 3.2, z = SPOTS.hives.z - 3 + (i >> 2) * 4.5, y = h(x, z);
+    parts.push(...[-0.3, 0.3].flatMap(a => [-0.3, 0.3].map(b => piece(new THREE.BoxGeometry(0.07, 0.4, 0.07), wood, [x + a, y + 0.2, z + b]))), piece(new THREE.BoxGeometry(0.8, 0.45, 0.8), boxes[i % 4], [x, y + 0.6, z]), piece(new THREE.BoxGeometry(0.76, 0.36, 0.76), 0xf3ead2, [x, y + 1, z]), piece(new THREE.BoxGeometry(0.92, 0.07, 0.92), 0xaab4be, [x, y + 1.21, z]), piece(new THREE.BoxGeometry(0.4, 0.04, 0.02), 0x2a211b, [x, y + 0.45, z + 0.41])); addSolid([x - 0.45, y - 1, z - 0.45, x + 0.45, y + 1.3, z + 0.45]); }
+  // --- kolam on the ground outside the gate ---
+  const kx = SPOTS.home.x + 3.2, kz = SPOTS.home.z + 23.1, ky = h(kx, kz) + 0.03, ring = (x, z, r, c = 0xfffaf0) => parts.push(piece(new THREE.RingGeometry(r - 0.028, r + 0.028, 22), c, [kx + x, ky, kz + z], [-Math.PI / 2, 0, 0]));
+  for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; ring(Math.cos(a) * 0.5, Math.sin(a) * 0.5, 0.3); ring(Math.cos(a) * 0.98, Math.sin(a) * 0.98, 0.17, k % 2 ? 0xe0455e : 0xf2c14e); parts.push(piece(new THREE.CircleGeometry(0.04, 8), 0xfffaf0, [kx + Math.cos(a) * 0.98, ky + 0.004, kz + Math.sin(a) * 0.98], [-Math.PI / 2, 0, 0])); }
+  ring(0, 0, 0.2); ring(0, 0, 1.24);
+  const still = new THREE.Mesh(fuse(parts), LOOKS.double); still.castShadow = still.receiveShadow = true; g.add(still);
 
-  // 2 Wooden Arch Footbridges Crossing Over the River
-  const bridgeMat = new THREE.MeshStandardMaterial({ color: 0x6e4a28, roughness: 0.95 });
-  const bridgeRailingMat = new THREE.MeshStandardMaterial({ color: 0x8a5d32, roughness: 0.9 });
-  
-  function addBridge(bz) {
-    const bx = riverCenterX(bz);
-    const by = terrainHeightAt(bx, bz) + 0.35;
-    const bG = new THREE.Group();
-    // Arch deck planks
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.22, 2.6), bridgeMat);
-    deck.position.set(0, 0.45, 0);
-    deck.castShadow = true;
-    bG.add(deck);
-    // Railings & Posts
-    for (const rz of [-1.2, 1.2]) {
-      const topRail = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.12, 0.12), bridgeRailingMat);
-      topRail.position.set(0, 1.35, rz);
-      bG.add(topRail);
-      for (const px of [-3.8, -1.9, 0, 1.9, 3.8]) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.1, 6), bridgeRailingMat);
-        post.position.set(px, 0.9, rz);
-        bG.add(post);
-      }
-    }
-    bG.position.set(bx, by, bz);
-    group.add(bG);
-  }
-  addBridge(18); // Bridge to farm
-  addBridge(-12); // Bridge to pasture
+  // --- the plain outside the map ---
+  const E = SIZE / 2, far = 300, plain = [[0, E + far / 2, far * 3, far], [0, -E - far / 2, far * 3, far], [E + far / 2, 0, far, SIZE], [-E - far / 2, 0, far, SIZE]].map(([x, z, w, d]) => piece(new THREE.PlaneGeometry(w, d), 0xffffff, [x, 0.28, z], [-Math.PI / 2, 0, 0]));
+  outside = new THREE.Mesh(fuse(plain), new THREE.MeshLambertMaterial()); g.add(outside);
 
-  // bench facing the pond
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x8a6a45, roughness: 1 });
-  const benchY = terrainHeightAt(-15, -10.6);
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.12, 0.55), woodMat);
-  seat.position.set(-15, benchY + 0.5, -10.6); seat.castShadow = true;
-  const back = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.55, 0.1), woodMat);
-  back.position.set(-15, benchY + 0.95, -10.35);
-  group.add(seat, back);
-  for (const lx of [-0.9, 0.9]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 0.5), woodMat);
-    leg.position.set(-15 + lx, benchY + 0.25, -10.6);
-    group.add(leg);
-  }
+  // --- clouds, stars ---
+  const puffs = []; for (let i = 0; i < 16; i++) { const a = rand(0, 6.28), d = rand(110, 250), y = rand(62, 105); for (let k = 0; k < 5; k++) puffs.push(piece(new THREE.IcosahedronGeometry(rand(6, 11), 2), 0xffffff, [Math.cos(a) * d + (k - 2) * 8, y + rand(-1, 2), Math.sin(a) * d + rand(-5, 5)], [0, 0, 0], [1.25, 0.5, 1])); }
+  clouds = new THREE.Mesh(fuse(puffs), new THREE.MeshLambertMaterial({ fog: false, emissive: 0xffffff, emissiveIntensity: 0.12 })); g.add(clouds);
+  stars = dots(700, 1.7, 0xe6edff, () => { const a = rand(0, 6.28), e = Math.asin(rand(0.06, 1)); return [Math.cos(a) * Math.cos(e) * 400, Math.sin(e) * 400, Math.sin(a) * Math.cos(e) * 400]; }); stars.renderOrder = -9;
+  // --- small life ---
+  flies = dots(44, 3, 0xd8ff8a, () => { const x = SPOTS.pond.x + rand(-13, 13), z = SPOTS.pond.z + rand(-13, 13); return [x, Math.max(h(x, z), WATER_LEVEL) + rand(0.4, 2), z]; }); flies.userData.base = flies.geometry.attributes.position.array.slice();
+  bees = dots(26, 2.5, 0x4a3413, () => [0, 0, 0]); bees.material.fog = true;
+  const wing = (s, c) => { const t = new THREE.BufferGeometry(); t.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, -0.07, s * 0.14, 0.05, -0.1, s * 0.12, 0.05, 0.08, 0, 0, -0.07, s * 0.12, 0.05, 0.08, 0, 0, 0.07], 3)); return piece(t, c); };
+  flutter = new THREE.InstancedMesh(fuse(wing(1, 0xffffff), wing(-1, 0xffffff)), LOOKS.double, 14); flutter.frustumCulled = false; for (let i = 0; i < 14; i++) flutter.setColorAt(i, C([0xf7c22c, 0xf0894a, 0xffffff, 0x7fb4f0][i % 4]));
+  flutter.userData.at = scatter(14, 0, [2, 5]);
+  const v = new THREE.BufferGeometry(); v.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0.12, 0, 0, -0.18, 0.8, 0.18, -0.12, 0, 0, 0.12, -0.8, 0.18, -0.12, 0, 0, -0.18], 3));
+  birds = new THREE.InstancedMesh(piece(v, 0x33302e), LOOKS.double, 9); birds.frustumCulled = false;
+  g.add(stars, flies, bees, flutter, birds);
 
-  // garden beds flanking the house entrance — raised stone borders with flowers
-  const bedStoneMat = new THREE.MeshStandardMaterial({ color: 0x9c9287, roughness: 1 });
-  const bedSoilMat = new THREE.MeshStandardMaterial({ color: 0x5a3d2b, roughness: 1 });
-  const bedFlowerCols = [0xff6b6b, 0xffca3a, 0x6bcb77, 0x4d96ff, 0xf7a8d8];
-  for (const [bx, bz] of [[-4, -5.5], [4, -5.5]]) {
-    const by = terrainHeightAt(bx, bz);
-    // border stones as instanced box
-    for (const [ox, oz, sx, sz] of [
-      [0, -0.6, 2.6, 0.18], [0, 0.6, 2.6, 0.18], [-1.3, 0, 0.18, 1.2], [1.3, 0, 0.18, 1.2]
-    ]) {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(sx, 0.22, sz), bedStoneMat);
-      b.position.set(bx + ox, by + 0.11, bz + oz); b.castShadow = true; group.add(b);
-    }
-    // soil fill
-    const soil = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.12, 1.0), bedSoilMat);
-    soil.position.set(bx, by + 0.06, bz); group.add(soil);
-    // small flower clumps in the bed
-    for (let fi = 0; fi < 9; fi++) {
-      const fx = bx + rand(-0.9, 0.9), fz2 = bz + rand(-0.35, 0.35);
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.22, 4),
-        new THREE.MeshStandardMaterial({ color: 0x4a8c38, roughness: 1 }));
-      stem.position.set(fx, by + 0.22, fz2); group.add(stem);
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 5),
-        new THREE.MeshStandardMaterial({ color: bedFlowerCols[fi % 5], roughness: 0.7, emissive: bedFlowerCols[fi % 5], emissiveIntensity: 0.08 }));
-      head.position.set(fx, by + 0.38, fz2); group.add(head);
-    }
-  }
-
-  // homestead sign at the front path entrance
-  {
-    const sx = 0, sz = -8, sy = terrainHeightAt(sx, sz);
-    const postMat = new THREE.MeshStandardMaterial({ color: 0x6e4f30, roughness: 1 });
-    const signMat = new THREE.MeshStandardMaterial({ color: 0xc4a26e, roughness: 0.7 });
-    for (const lx of [-0.65, 0.65]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 1.4, 5), postMat);
-      post.position.set(sx + lx, sy + 0.7, sz); group.add(post);
-    }
-    const board = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.38, 0.09), signMat);
-    board.position.set(sx, sy + 1.25, sz); board.castShadow = true; group.add(board);
-  }
-
-  // stone path from the deck toward the farm gate
-  const pathMat = new THREE.MeshStandardMaterial({ color: 0xa8a49a, roughness: 1 });
-  const stones = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.45, 0.45, 0.09, 7), pathMat, 15);
-  for (let i = 0; i < 15; i++) {
-    const k = i / 14;
-    const x = 0.5 + (-12.5 - 0.5) * k + rand(-0.3, 0.3);
-    const z = 9 + (15 - 9) * k + rand(-0.3, 0.3);
-    dummy.position.set(x, terrainHeightAt(x, z) + 0.06, z);
-    dummy.scale.setScalar(rand(0.8, 1.2)); dummy.rotation.set(0, rand(0, 7), 0);
-    dummy.updateMatrix(); stones.setMatrixAt(i, dummy.matrix);
-  }
-  group.add(stones);
-
-  // path torches lit at dusk, along the stone path toward the farm
-  const flameMat = new THREE.MeshStandardMaterial({
-    color: 0xff8c2e, emissive: 0xff6a00, emissiveIntensity: 2, transparent: true, opacity: 0.9,
-  });
-  for (const [tx, tz] of [[0, 9.8], [-4, 11.5], [-8, 13], [-11, 14.2]]) {
-    const ty = terrainHeightAt(tx, tz);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 1.5, 5), woodMat);
-    pole.position.set(tx, ty + 0.75, tz);
-    const fl = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 5), flameMat.clone());
-    fl.position.set(tx, ty + 1.6, tz);
-    const pl = new THREE.PointLight(0xff9a4d, 0, 9, 2);
-    pl.position.set(tx, ty + 1.65, tz);
-    torchLights.push({ pl, fl, ox: tx });
-    group.add(pole, fl, pl);
-  }
-
-  // campfire near the deck
-  const fy = terrainHeightAt(CAMPFIRE.x, CAMPFIRE.z);
-  CAMPFIRE.y = fy;
-  for (let i = 0; i < 7; i++) {
-    const a = (i / 7) * Math.PI * 2;
-    const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22), pathMat);
-    stone.position.set(CAMPFIRE.x + Math.cos(a) * 0.7, fy + 0.12, CAMPFIRE.z + Math.sin(a) * 0.7);
-    group.add(stone);
-  }
-  for (const rot of [0.5, 2.1]) {
-    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 1, 6), woodMat);
-    log.rotation.set(Math.PI / 2, 0, rot);
-    log.position.set(CAMPFIRE.x, fy + 0.14, CAMPFIRE.z);
-    group.add(log);
-  }
-  flame = new THREE.Mesh(
-    new THREE.ConeGeometry(0.3, 0.8, 7),
-    new THREE.MeshStandardMaterial({ color: 0xff8c2e, emissive: 0xff6a00, emissiveIntensity: 2, transparent: true, opacity: 0.9 }));
-  flame.position.set(CAMPFIRE.x, fy + 0.55, CAMPFIRE.z);
-  fireLight = new THREE.PointLight(0xff9a4d, 0, 14, 1.8);
-  fireLight.position.set(CAMPFIRE.x, fy + 1, CAMPFIRE.z);
-  group.add(flame, fireLight);
-
-  // ═════════════════════════════════════════════════════════════════
-  // ─── EXPANDED FOREST APIARY (Deep in North-East Woods) ───────────
-  // ═════════════════════════════════════════════════════════════════
-  const hiveBody = new THREE.MeshStandardMaterial({ color: 0xf5eedc, roughness: 0.8 });
-  const hiveBand = new THREE.MeshStandardMaterial({ color: 0xca8a04, roughness: 0.8 });
-  const tinRoofMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.85 });
-
-  // 8 Multi-Tiered Langstroth Bee Boxes
-  for (let i = 0; i < 8; i++) {
-    const hx = SPOTS.hives.x - 5.0 + (i % 4) * 3.2;
-    const hz = SPOTS.hives.z - 3.0 + Math.floor(i / 4) * 4.5;
-    const hy = terrainHeightAt(hx, hz);
-
-    // Stand base
-    const stand = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.25, 0.9), woodMat);
-    stand.position.set(hx, hy + 0.15, hz);
-    // Brood box & Honey supers
-    const box1 = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.5, 0.85), hiveBody);
-    box1.position.set(hx, hy + 0.52, hz);
-    box1.castShadow = true;
-    const box2 = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.45, 0.85), hiveBand);
-    box2.position.set(hx, hy + 0.98, hz);
-    box2.castShadow = true;
-    // Metal protective roof
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.1, 0.96), tinRoofMat);
-    roof.position.set(hx, hy + 1.25, hz);
-    roof.castShadow = true;
-
-    group.add(stand, box1, box2, roof);
-  }
-
-  // Honey Barrels & Smoker Canister in Forest Apiary
-  const barrelMat = new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.8 });
-  for (const [bx, bz] of [[SPOTS.hives.x + 4.5, SPOTS.hives.z], [SPOTS.hives.x + 5.5, SPOTS.hives.z + 1.2]]) {
-    const by = terrainHeightAt(bx, bz);
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.1, 10), barrelMat);
-    barrel.position.set(bx, by + 0.55, bz);
-    barrel.castShadow = true;
-    group.add(barrel);
-  }
-
-  // Bee swarm particles
-  const beeMat = new THREE.MeshStandardMaterial({ color: 0xf2c14e, emissive: 0x604010, emissiveIntensity: 0.5 });
-  bees.length = 0;
-  for (let i = 0; i < 20; i++) {
-    const bee = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 5), beeMat);
-    bee.userData = {
-      phi: rand(0, 7),
-      r: rand(1.2, 5.5),
-      w: rand(1.8, 4.0),
-      cx: SPOTS.hives.x + rand(-4, 4),
-      cz: SPOTS.hives.z + rand(-3, 3),
-    };
-    bees.push(bee);
-    group.add(bee);
-  }
-
-  // butterflies fluttering over the meadow by day
-  const bfCols = [0xf2b5d4, 0xfff3c4, 0xa8d8ea, 0xffb347];
-  for (let i = 0; i < 10; i++) {
-    const bf = new THREE.Mesh(
-      new THREE.SphereGeometry(0.09, 6, 5),
-      new THREE.MeshStandardMaterial({ color: bfCols[i % 4], emissive: bfCols[i % 4], emissiveIntensity: 0.25 }));
-    bf.scale.set(1.4, 0.35, 1);
-    const cx = rand(-35, 35), cz = rand(-35, 35);
-    bf.userData = { phi: rand(0, 7), r: rand(2, 6), w: rand(0.4, 0.9), cx, cz };
-    butterflies.push(bf);
-    group.add(bf);
-  }
-
-  // rain: recycled particle box that follows nobody — big enough to cover the play area
-  const N_RAIN = 1400;
-  const rp = new Float32Array(N_RAIN * 3);
-  for (let i = 0; i < N_RAIN; i++) {
-    rp.set([rand(-45, 45), rand(0, 30), rand(-45, 45)], i * 3);
-    rainVel.push(rand(18, 26));
-  }
-  const rainGeo = new THREE.BufferGeometry();
-  rainGeo.setAttribute('position', new THREE.BufferAttribute(rp, 3));
-  rainPts = new THREE.Points(rainGeo, new THREE.PointsMaterial({
-    color: 0x9db8cc, size: 1.8, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false,
-  }));
-  group.add(rainPts);
-
-  // snow: slow drifting flakes for winter (updateEnvironment drives opacity)
-  const N_SNOW = 700;
-  const snowBuf = new Float32Array(N_SNOW * 3);
-  for (let i = 0; i < N_SNOW; i++) {
-    snowBuf.set([rand(-50, 50), rand(0, 32), rand(-50, 50)], i * 3);
-    snowVel.push(rand(3, 7));
-    snowDrift.push(rand(0, Math.PI * 2));
-  }
-  const snowGeo = new THREE.BufferGeometry();
-  snowGeo.setAttribute('position', new THREE.BufferAttribute(snowBuf, 3));
-  snowPts = new THREE.Points(snowGeo, new THREE.PointsMaterial({
-    color: 0xe8eeff, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false,
-  }));
-  group.add(snowPts);
-
-  // seasonal particles: autumn leaves (amber) or spring petals (pink)
-  const N_SEASONAL = 400;
-  const seaBuf = new Float32Array(N_SEASONAL * 3);
-  for (let i = 0; i < N_SEASONAL; i++) {
-    seaBuf.set([rand(-50, 50), rand(0, 28), rand(-50, 50)], i * 3);
-    seasonalVel.push(rand(1.2, 3.2));
-    seasonalDrift.push(rand(0, Math.PI * 2));
-  }
-  const seaGeo = new THREE.BufferGeometry();
-  seaGeo.setAttribute('position', new THREE.BufferAttribute(seaBuf, 3));
-  seasonalPts = new THREE.Points(seaGeo, new THREE.PointsMaterial({
-    color: 0xd4802a, size: 3.8, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false,
-  }));
-  group.add(seasonalPts);
-
-  // farm fence
-  const { x: fx, z: fz } = SPOTS.farm;
-  const W = 7, D = 5;
-  const postsPos = [];
-  for (let x = -W; x <= W; x += 2.33) postsPos.push([fx + x, fz - D], [fx + x, fz + D]);
-  for (let z = -D + 2.5; z <= D - 1; z += 2.5) postsPos.push([fx - W, fz + z], [fx + W, fz + z]);
-  const postMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 1.1, 0.16), woodMat, postsPos.length);
-  postsPos.forEach(([x, z], i) => {
-    dummy.position.set(x, terrainHeightAt(x, z) + 0.5, z);
-    dummy.scale.setScalar(1); dummy.rotation.set(0, 0, 0);
-    dummy.updateMatrix(); postMesh.setMatrixAt(i, dummy.matrix);
-  });
-  postMesh.castShadow = true;
-  group.add(postMesh);
-  for (const dy of [0.45, 0.85]) {
-    for (const pz of [fz - D, fz + D]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(W * 2, 0.07, 0.07), woodMat);
-      rail.position.set(fx, SPOTS.farm.h + dy, pz); group.add(rail);
-    }
-    for (const px of [fx - W, fx + W]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, D * 2), woodMat);
-      rail.position.set(px, SPOTS.farm.h + dy, fz); group.add(rail);
-    }
-  }
-
-  // clouds
-  const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, transparent: true, opacity: 0.88 });
-  for (let i = 0; i < 8; i++) {
-    const c = new THREE.Group();
-    const n = 3 + Math.floor(rand(0, 3));
-    for (let j = 0; j < n; j++) {
-      const puff = new THREE.Mesh(new THREE.SphereGeometry(rand(2.2, 4), 8, 6), cloudMat);
-      puff.position.set(rand(-4, 4), rand(-0.6, 0.6), rand(-2, 2));
-      puff.scale.y = 0.5;
-      c.add(puff);
-    }
-    c.position.set(rand(-SIZE / 2, SIZE / 2), rand(42, 60), rand(-SIZE / 2, SIZE / 2));
-    c.userData.speed = rand(0.5, 1.4);
-    clouds.push(c);
-    group.add(c);
-  }
-
-  // stars
-  const starPos = new Float32Array(800 * 3);
-  for (let i = 0; i < 800; i++) {
-    const a = rand(0, Math.PI * 2), e = rand(0.06, Math.PI / 2), r = 850;
-    starPos[i * 3] = Math.cos(a) * Math.cos(e) * r;
-    starPos[i * 3 + 1] = Math.sin(e) * r;
-    starPos[i * 3 + 2] = Math.sin(a) * Math.cos(e) * r;
-  }
-  const starGeo = new THREE.BufferGeometry();
-  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-  starsMat = new THREE.PointsMaterial({ color: 0xdfe8ff, size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0, fog: false });
-  group.add(new THREE.Points(starGeo, starsMat));
-
-  // fireflies around the pond, out at night
-  fireflyBase = [];
-  const ffPos = new Float32Array(42 * 3);
-  for (let i = 0; i < 42; i++) {
-    const x = SPOTS.pond.x + rand(-12, 12), z = SPOTS.pond.z + rand(-12, 12);
-    const y = Math.max(terrainHeightAt(x, z), WATER_LEVEL) + rand(0.5, 2.2);
-    fireflyBase.push([x, y, z, rand(0, 7)]);
-    ffPos.set([x, y, z], i * 3);
-  }
-  const ffGeo = new THREE.BufferGeometry();
-  ffGeo.setAttribute('position', new THREE.BufferAttribute(ffPos, 3));
-  fireflies = new THREE.Points(ffGeo, new THREE.PointsMaterial({
-    color: 0xb8ff7a, size: 3.2, sizeAttenuation: false, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
-  }));
-  group.add(fireflies);
-
-  // aurora borealis: shimmering curtain in the winter night sky
-  const auroraGeo = new THREE.PlaneGeometry(280, 60, 28, 6);
-  const aBase = new Float32Array(auroraGeo.attributes.position.array);
-  auroraGeo.userData.base = aBase;
-  const aCols = new Float32Array(aBase.length);
-  const aC = new THREE.Color();
-  for (let i = 0; i < aBase.length / 3; i++) {
-    const k = (i % 29) / 28, j = Math.floor(i / 29) / 6;
-    aC.setHSL(0.38 - k * 0.22, 1, 0.35 + j * 0.15);
-    aCols.set([aC.r, aC.g, aC.b], i * 3);
-  }
-  auroraGeo.setAttribute('color', new THREE.BufferAttribute(aCols, 3));
-  aurora = new THREE.Mesh(auroraGeo, new THREE.MeshBasicMaterial({
-    vertexColors: true, transparent: true, opacity: 0,
-    side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false,
-  }));
-  aurora.position.set(0, 75, -70);
-  group.add(aurora);
-
-  // birds: small dark fliers circling above the terrain
-  const birdMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a });
-  for (let i = 0; i < 7; i++) {
-    const bird = new THREE.Mesh(new THREE.SphereGeometry(0.3, 5, 3), birdMat);
-    bird.scale.set(0.9, 0.16, 0.4);
-    bird.userData = { phase: (i / 7) * Math.PI * 2, r: 20 + (i % 3) * 7, spd: 0.28 + i * 0.035, dy: i * 1.3 };
-    birds.push(bird);
-    group.add(bird);
-  }
-
-  // shooting star: a bright line streaking across the night sky
-  const ssGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 0)]);
-  shootStar = new THREE.Line(ssGeo, new THREE.LineBasicMaterial({
-    color: 0xffffff, transparent: true, opacity: 0, fog: false, depthWrite: false,
-  }));
-  group.add(shootStar);
-
-  return group;
+  // --- rain: streaks in a box that travels with the camera, all moved by the graphics card ---
+  const N = 1100, rg = new THREE.BufferGeometry(), rv = new Float32Array(N * 6);
+  for (let i = 0; i < N; i++) { const x = rnd(), y = rnd(), z = rnd(); rv.set([x, y, z, x, y + 2, z], i * 6); }   // +2 marks the upper end
+  rg.setAttribute('position', new THREE.BufferAttribute(rv, 3));
+  rain = new THREE.LineSegments(rg, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uT: windTime, uA: { value: 0 } },
+    vertexShader: `uniform float uT; void main(){ float up = step(1.5, position.y), y = position.y - up * 2.0; vec3 c = floor(cameraPosition / 26.0) * 26.0;
+      vec3 p = vec3(position.x * 26.0, mod(y * 16.0 - uT * 19.0, 16.0), position.z * 26.0); p.xz = mod(p.xz - cameraPosition.xz, 26.0) - 13.0 + cameraPosition.xz; p.y += cameraPosition.y - 7.0 + up * 0.5; p.x += up * 0.05;
+      gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
+    fragmentShader: 'uniform float uA; void main(){ gl_FragColor = vec4(0.75, 0.83, 0.92, uA * 0.42); }' }));
+  rain.frustumCulled = false; g.add(rain);
+  return g;
 }
 
-export function updateEnvironment(dt, t, dayness, day = 1) {
-  const season = getSeason(day);
-  // weather: rain chance varies by season (wetter in spring/autumn, drier summer, snowy winter)
-  weather.timer -= dt;
-  if (weather.timer <= 0) {
-    const rainChance = [0.35, 0.12, 0.45, 0.25][season];
-    weather.target = weather.target > 0 ? 0 : (Math.random() < rainChance ? 1 : 0);
-    weather.timer = weather.target ? rand(25, 45) : rand(35, 80);
-  }
-  weather.rain += (weather.target - weather.rain) * Math.min(1, dt * 0.4);
+const _o = new THREE.Object3D();
+let lastSeason = -1;
+export function updateEnvironment(dt, t, day, dayNo, p, indoors) {
+  const season = getSeason(dayNo);
+  if (season !== lastSeason) { lastSeason = season; setTerrainSeason(season); grass.material.color.set(GRASS_TINT[season]); outside.material.color.set(PLAIN[season]); }
+  if ((weather.timer -= dt) <= 0) { weather.target = weather.target ? 0 : Math.random() < RAIN_CHANCE[season] ? 1 : 0; weather.timer = weather.target ? 40 + Math.random() * 40 : 70 + Math.random() * 90; }
+  weather.rain += (weather.target - weather.rain) * Math.min(1, dt * 0.35);
+  if (weather.rain < 0.004 && !weather.target) weather.rain = 0;
+  windTime.value = t;
+  sky.position.set(p.x, 0, p.z);
+  rain.visible = weather.rain > 0.03 && !indoors; rain.material.uniforms.uA.value = weather.rain;
+  clouds.rotation.y = t * 0.0025;
+  const night = Math.max(0, 1 - day * 4), fair = weather.rain < 0.5;
+  stars.visible = night > 0.05; stars.material.opacity = night * (1 - weather.rain); stars.position.set(p.x, 0, p.z); stars.rotation.y = t * 0.001;
 
-  // rain falls only outside winter; winter gets snow instead
-  const isWinter = season === 3;
-  rainPts.material.opacity = isWinter ? 0 : weather.rain * 0.55;
-  if (!isWinter && weather.rain > 0.02) {
-    const rpp = rainPts.geometry.attributes.position;
-    for (let i = 0; i < rainVel.length; i++) {
-      let y = rpp.getY(i) - rainVel[i] * dt;
-      if (y < 0) y = 28;
-      rpp.setY(i, y);
-    }
-    rpp.needsUpdate = true;
-  }
+  flames.visible = day < 0.4;
+  if (flames.visible) { flames.userData.at.forEach(([x, y, z, s], i) => { const f = 1 + Math.sin(t * 11 + i) * 0.12 + Math.sin(t * 23 + i * 2) * 0.07; _o.position.set(x, y, z); _o.rotation.set(0, t * 2 + i, 0); _o.scale.set(s * f, s * f * (1 + Math.sin(t * 7 + i) * 0.14), s * f); _o.updateMatrix(); flames.setMatrixAt(i, _o.matrix); }); flames.instanceMatrix.needsUpdate = true; }
 
-  // snow drifts gently in winter
-  const snowAmt = isWinter ? (0.35 + weather.rain * 0.65) : 0;
-  snowPts.material.opacity = snowAmt * 0.72;
-  if (snowAmt > 0.02) {
-    const sp = snowPts.geometry.attributes.position;
-    for (let i = 0; i < snowVel.length; i++) {
-      const x = sp.getX(i) + Math.sin(t * 0.4 + snowDrift[i]) * 0.08;
-      const y = sp.getY(i) - snowVel[i] * dt;
-      sp.setXYZ(i, x, y < 0 ? 30 : y, sp.getZ(i));
-    }
-    sp.needsUpdate = true;
-  }
-
-  // seasonal falling particles: amber leaves in autumn, pink petals in spring
-  const isAutumn = season === 2, isSpring = season === 0;
-  const seaAmt = isAutumn ? 0.75 : (isSpring ? 0.45 : 0);
-  seasonalPts.material.opacity = seaAmt;
-  if (seaAmt > 0) {
-    seasonalPts.material.color.setHex(isSpring ? 0xffb8cc : 0xd4802a);
-    const sp = seasonalPts.geometry.attributes.position;
-    for (let i = 0; i < seasonalVel.length; i++) {
-      const x = sp.getX(i) + Math.sin(t * 0.9 + seasonalDrift[i]) * 0.18;
-      const y = sp.getY(i) - seasonalVel[i] * dt;
-      sp.setXYZ(i, x, y < 0 ? 27 : y, sp.getZ(i));
-    }
-    sp.needsUpdate = true;
-  }
-
-  // water ripple
-  const wp = waterGeo.attributes.position;
-  for (let i = 0; i < wp.count; i++) {
-    const r = Math.hypot(wp.getX(i), wp.getY(i));
-    wp.setZ(i, Math.sin(r * 1.6 - t * 2.2) * 0.055);
-  }
-  wp.needsUpdate = true;
-
-  // drifting clouds
-  for (const c of clouds) {
-    c.position.x += c.userData.speed * dt;
-    if (c.position.x > SIZE / 2 + 30) c.position.x = -SIZE / 2 - 30;
-  }
-
-  // butterflies by fair day, sheltering in rain
-  const bfOut = dayness > 0.15 && weather.rain < 0.5;
-  for (const bf of butterflies) {
-    bf.visible = bfOut;
-    if (bfOut) {
-      const u = bf.userData;
-      const x = u.cx + Math.cos(t * u.w + u.phi) * u.r;
-      const z = u.cz + Math.sin(t * u.w * 1.3 + u.phi) * u.r;
-      bf.position.set(x, terrainHeightAt(x, z) + 1 + Math.sin(t * 4 + u.phi) * 0.35, z);
-      bf.rotation.z = Math.sin(t * 14 + u.phi) * 0.6; // wing flutter
-    }
-  }
-
-  // bees by day, home in rain
-  const beesOut = dayness > 0.12 && weather.rain < 0.5;
-  for (const b of bees) {
-    b.visible = beesOut;
-    if (beesOut) {
-      const u = b.userData;
-      b.position.set(
-        u.cx + Math.cos(t * u.w + u.phi) * u.r,
-        terrainHeightAt(u.cx, u.cz) + 1.2 + Math.sin(t * 2.3 + u.phi) * 0.35,
-        u.cz + Math.sin(t * u.w + u.phi) * u.r);
-    }
-  }
-
-  // stars + fireflies at night
-  const night = Math.max(0, 1 - dayness * 4);
-
-  // aurora borealis: winter clear nights only — rippling green-to-purple curtain
-  const auroraAmt = isWinter ? night * Math.max(0, 1 - weather.rain * 2) * 0.8 : 0;
-  aurora.material.opacity = auroraAmt * (0.32 + Math.sin(t * 0.35) * 0.11 + Math.sin(t * 0.8 + 2) * 0.06);
-  if (auroraAmt > 0.02) {
-    const aBase2 = aurora.geometry.userData.base;
-    const ap = aurora.geometry.attributes.position;
-    for (let i = 0; i < ap.count; i++) {
-      const bx = aBase2[i * 3], by = aBase2[i * 3 + 1];
-      ap.setY(i, by + Math.sin(bx * 0.03 + t * 0.4) * 9 + Math.sin(bx * 0.07 + t * 0.6 + 0.5) * 4);
-    }
-    ap.needsUpdate = true;
-  }
-  starsMat.opacity = night * 0.95;
-
-  // shooting star: rare streak across the night sky
-  let sawStar = false;
-  shootStarTimer -= dt;
-  if (shootStarTimer <= 0 && night > 0.6 && !weather.rain) {
-    const a = rand(0, Math.PI * 2), el = rand(0.15, 0.5), r = 300;
-    const sx = Math.cos(a) * Math.cos(el) * r, sy = Math.sin(el) * r, sz = Math.sin(a) * Math.cos(el) * r;
-    const da = rand(-0.4, 0.4), dl = rand(-0.15, -0.05);
-    const ex = Math.cos(a + da) * Math.cos(el + dl) * r, ey = Math.sin(el + dl) * r, ez = Math.sin(a + da) * Math.cos(el + dl) * r;
-    const p = shootStar.geometry.attributes.position;
-    p.setXYZ(0, sx, sy, sz); p.setXYZ(1, ex, ey, ez); p.needsUpdate = true;
-    shootStarT = 0; sawStar = true;
-    shootStarTimer = rand(60, 240);
-  }
-  if (shootStarT >= 0) {
-    shootStarT += dt;
-    shootStar.material.opacity = shootStarT < 0.6 ? Math.sin(shootStarT / 0.6 * Math.PI) * 0.9 : 0;
-    if (shootStarT > 0.7) shootStarT = -1;
-  }
-
-  fireflies.material.opacity = night * (0.55 + Math.sin(t * 3) * 0.25);
-  const fp = fireflies.geometry.attributes.position;
-  for (let i = 0; i < fireflyBase.length; i++) {
-    const [x, y, z, phi] = fireflyBase[i];
-    fp.setXYZ(i,
-      x + Math.sin(t * 0.7 + phi) * 1.2,
-      y + Math.sin(t * 1.3 + phi * 2) * 0.4,
-      z + Math.cos(t * 0.5 + phi) * 1.2);
-  }
-  fp.needsUpdate = true;
-
-  // campfire burns in the evening and night
-  const fire = dayness < 0.35 ? 1 : 0;
-  flame.visible = fire > 0;
-  if (flame.visible) {
-    const flicker = 1 + Math.sin(t * 11) * 0.12 + Math.sin(t * 23 + 1) * 0.07;
-    flame.scale.set(flicker, flicker * (1 + Math.sin(t * 7) * 0.15), flicker);
-    fireLight.intensity = 2.2 * flicker;
-  } else fireLight.intensity = 0;
-
-  // path torches flicker at dusk/night
-  const torchOn = dayness < 0.28;
-  for (const { pl, fl, ox } of torchLights) {
-    fl.visible = torchOn;
-    pl.intensity = torchOn ? (1.6 + Math.sin(t * 13.7 + ox) * 0.18 + Math.sin(t * 31.3 + ox * 2) * 0.08) : 0;
-  }
-
-  // seasonal foliage colors: spring green → summer deep → autumn amber → winter dormant
-  const leafColors = [0x5d9a3a, 0x4e7d33, 0xc87820, 0x6a7560];
-  const grassColors = [0x7ab848, 0x5d9a30, 0xa0872a, 0x7a8068];
-  leafMat.color.setHex(leafColors[season]);
-  grassInstMat.color.setHex(grassColors[season]);
-
-  // birds circle during the day, hide at night and in heavy rain
-  const birdsActive = dayness > 0.08 && weather.rain < 0.7;
-  for (const b of birds) {
-    b.visible = birdsActive;
-    if (birdsActive) {
-      const u = b.userData;
-      const a = t * u.spd + u.phase;
-      b.position.set(Math.cos(a) * u.r, 18 + Math.sin(t * 0.6 + u.dy) * 3, Math.sin(a) * u.r);
-      b.rotation.y = a + Math.PI / 2;
-    }
-  }
-  return { sawStar };
+  const near = (s, r) => Math.hypot(p.x - s.x, p.z - s.z) < r;
+  flies.visible = night > 0.1 && near(SPOTS.pond, 45);
+  if (flies.visible) { const a = flies.geometry.attributes.position, b = flies.userData.base; for (let i = 0; i < a.count; i++) a.setXYZ(i, b[i * 3] + Math.sin(t * 0.7 + i) * 1.2, b[i * 3 + 1] + Math.sin(t * 1.3 + i * 2) * 0.35, b[i * 3 + 2] + Math.cos(t * 0.5 + i) * 1.2); a.needsUpdate = true; flies.material.opacity = night * (0.6 + Math.sin(t * 3) * 0.3); }
+  bees.visible = day > 0.2 && fair && near(SPOTS.hives, 28);
+  if (bees.visible) { const a = bees.geometry.attributes.position; for (let i = 0; i < a.count; i++) { const w = 1.4 + i % 5 * 0.5, r = 0.7 + i % 4 * 0.35, x = SPOTS.hives.x - 4.8 + (i % 4) * 3.2, z = SPOTS.hives.z - 3 + (i % 2) * 4.5; a.setXYZ(i, x + Math.cos(t * w + i) * r, SPOTS.hives.h + 1 + Math.sin(t * 2.3 + i) * 0.5, z + Math.sin(t * w * 1.2 + i) * r); } a.needsUpdate = true; bees.material.opacity = 1; }
+  const out = day > 0.25 && fair, place = (m, i) => { _o.scale.setScalar(out ? 1 : 0); _o.updateMatrix(); m.setMatrixAt(i, _o.matrix); };
+  flutter.userData.at.forEach(([cx, , cz, r], i) => { const a = t * (0.25 + i % 4 * 0.08) + i * 2, x = cx + Math.cos(a) * r, z = cz + Math.sin(a * 1.3) * r; _o.position.set(x, terrainHeightAt(x, z) + 0.9 + Math.sin(t * 3 + i) * 0.3, z); _o.rotation.set(0, -a, Math.sin(t * 16 + i) * 0.7); place(flutter, i); });
+  flutter.instanceMatrix.needsUpdate = true;
+  for (let i = 0; i < 9; i++) { const a = t * (0.13 + i * 0.004) + i * 0.16 + (i > 4 ? 3 : 0), r = 34 + i % 3 * 6; _o.position.set(Math.cos(a) * r, 24 + i % 4 * 1.6 + Math.sin(t * 0.5 + i) * 2, Math.sin(a) * r); _o.rotation.set(0, -a, Math.sin(t * 7 + i) * 0.35 * (Math.sin(t * 0.7 + i) > 0 ? 1 : 0.15)); place(birds, i); }
+  birds.instanceMatrix.needsUpdate = true;
 }

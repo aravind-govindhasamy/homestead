@@ -1,108 +1,64 @@
-import { pos, refreshTerrain, SIZE } from './terrain.js';
+import { pos, refreshTerrain, baseHeights, SIZE } from './terrain.js';
 import { MODULE_DEFS, modules, placeModule, clearModules } from './buildings.js';
 import { npcs } from './npcs.js';
-import { plots } from './farm.js';
+import { plots, CROPS, showPlot } from './farm.js';
 
-// ponytail: localStorage only; swap for a backend/Firebase when cloud sync is real
-const SAVE_KEY = 'homestead-save';
-const VERSION = 5;
-const HALF = SIZE / 2;
+// ponytail: localStorage only; swap for a backend when cloud sync is real
+export const SAVE_KEY = 'homestead-save', BACKUP_KEY = 'homestead-save-backup';
+const VERSION = 6, HALF = SIZE / 2;
+export const QUALITIES = ['auto', 'ultra', 'balanced', 'eco', 'lite'];
 
-// localStorage is a trust boundary: another tab/extension can write anything here,
-// so validate shape and clamp values before feeding it to the scene
-function isValidSave(d) {
-  return (
-    d && typeof d === 'object' && (d.v === 3 || d.v === 4 || d.v === VERSION) &&
-    Array.isArray(d.heights) && d.heights.length === pos.count &&
-    d.heights.every(h => Number.isFinite(h) && Math.abs(h) <= 100) &&
-    Array.isArray(d.modules) && d.modules.length <= 10000 &&
-    d.modules.every(m => m && MODULE_DEFS[m.type] &&
-      Number.isFinite(m.x) && Math.abs(m.x) <= HALF &&
-      Number.isFinite(m.z) && Math.abs(m.z) <= HALF) &&
-    Array.isArray(d.npcs) && d.npcs.length >= 2 &&
-    d.npcs.every(s => s && Number.isFinite(s.x) && Number.isFinite(s.z)) &&
-    Array.isArray(d.plots) && d.plots.length === plots.length &&
-    d.plots.every(p => p && [0, 1, 2].includes(p.s) && Number.isFinite(p.t) && p.t >= 0 && p.t <= 10000) &&
-    d.player && Number.isFinite(d.player.x) && Math.abs(d.player.x) <= HALF &&
-    Number.isFinite(d.player.z) && Math.abs(d.player.z) <= HALF &&
-    (d.player.y === undefined || (Number.isFinite(d.player.y) && Math.abs(d.player.y) <= 100)) &&
-    Number.isInteger(d.harvested) && d.harvested >= 0 &&
-    Number.isInteger(d.day) && d.day >= 1 && d.day <= 100000 &&
-    Number.isFinite(d.energy) && d.energy >= 0 && d.energy <= 100 &&
-    (d.hunger === undefined || (Number.isFinite(d.hunger) && d.hunger >= 0 && d.hunger <= 100)) &&
-    (d.harmony === undefined || (Number.isFinite(d.harmony) && d.harmony >= 0 && d.harmony <= 100)) &&
-    (d.farmSkill === undefined || (Number.isFinite(d.farmSkill) && d.farmSkill >= 0 && d.farmSkill <= 10)) &&
-    (d.fishSkill === undefined || (Number.isFinite(d.fishSkill) && d.fishSkill >= 0 && d.fishSkill <= 10)) &&
-    (d.fishCount === undefined || (Number.isInteger(d.fishCount) && d.fishCount >= 0)) &&
-    (d.lastTimestamp === undefined || Number.isFinite(d.lastTimestamp)) &&
-    (d.quality === undefined || ['ultra', 'balanced', 'eco'].includes(d.quality)) &&
-    Number.isFinite(d.dayTime) && d.dayTime >= 0 && d.dayTime < 24
-  );
+// localStorage is a trust boundary: another tab or extension can write anything here, so check shape and range
+const num = (v, lo, hi) => Number.isFinite(v) && v >= lo && v <= hi;
+const opt = (v, f) => v === undefined || f(v);
+const list = (v, max, f) => Array.isArray(v) && v.length <= max && v.every(f);
+const progress = d => d && typeof d === 'object' && Number.isInteger(d.harvested) && num(d.harvested, 0, 1e9) && Number.isInteger(d.day) && num(d.day, 1, 1e5) &&
+  num(d.energy, 0, 100) && opt(d.hunger, v => num(v, 0, 100)) && opt(d.harmony, v => num(v, 0, 100)) && opt(d.farmSkill, v => num(v, 0, 10)) && opt(d.fishSkill, v => num(v, 0, 10)) &&
+  opt(d.fishCount, v => Number.isInteger(v) && num(v, 0, 1e9)) && opt(d.lastTimestamp, Number.isFinite) && num(d.dayTime, 0, 23.99999);
+const isV6 = d => progress(d) && d.v === VERSION &&
+  list(d.land, baseHeights.length, e => Array.isArray(e) && Number.isInteger(e[0]) && num(e[0], 0, baseHeights.length - 1) && num(e[1], -100, 100)) &&
+  list(d.modules, 10000, m => m && Object.hasOwn(MODULE_DEFS, m.type) && num(m.x, -HALF, HALF) && num(m.z, -HALF, HALF)) &&
+  list(d.npcs, 50, n => n && num(n.rel, 0, 5)) && list(d.plots, plots.length, p => p && [0, 1, 2].includes(p.s) && num(p.t, 0, 1e4) && Number.isInteger(p.c) && num(p.c, 0, CROPS.length - 1)) &&
+  d.player && num(d.player.x, -HALF, HALF) && num(d.player.z, -HALF, HALF) && num(d.player.y, -20, 100) && opt(d.quality, q => QUALITIES.includes(q));
+
+// Saves from the first game (versions 3 to 5) stood on a different map: progress and friendships come across, places don't.
+export function upgrade(d) {
+  if (!progress(d) || ![3, 4, 5].includes(d.v)) return null;
+  const { harvested, day, energy, hunger, harmony, farmSkill, fishSkill, fishCount, dayTime, lastTimestamp } = d;
+  return { v: VERSION, upgraded: true, harvested, day, energy, hunger, harmony, farmSkill, fishSkill, fishCount, dayTime, lastTimestamp, land: [], modules: [], plots: [], player: null,
+    npcs: (Array.isArray(d.npcs) ? d.npcs : []).slice(0, npcs.length).map(n => ({ rel: num(n?.rel, 0, 5) ? n.rel : 0 })) };
 }
 
-export function saveGame(state) {
-  const heights = Array.from({ length: pos.count }, (_, i) => Math.round(pos.getY(i) * 100) / 100);
+export function saveGame(s) {
+  const land = [];
+  for (let i = 0; i < pos.count; i++) if (Math.abs(pos.getY(i) - baseHeights[i]) > 0.005) land.push([i, Math.round(pos.getY(i) * 100) / 100]);
+  const r1 = v => Math.round(v * 10) / 10, r2 = v => Math.round(v * 100) / 100;
   const data = {
-    v: VERSION,
-    heights,
-    modules: modules.map(m => ({ type: m.type, x: m.x, z: m.z })),
-    npcs: npcs.map(n => ({ x: n.x, z: n.z, rel: Math.round((n.rel || 0) * 10) / 10 })),
-    plots: plots.map(p => ({ s: p.state, t: Math.round(p.t * 10) / 10 })),
-    player: { x: state.player.x, y: state.player.y, z: state.player.z },
-    harvested: state.harvested,
-    day: state.day,
-    energy: Math.round(state.energy),
-    hunger: Math.round(state.hunger ?? 100),
-    harmony: Math.round(state.harmony ?? 80),
-    farmSkill: Math.round((state.farmSkill ?? 0) * 10) / 10,
-    fishSkill: Math.round((state.fishSkill ?? 0) * 10) / 10,
-    fishCount: state.fishCount ?? 0,
-    dayTime: state.dayTime,
-    lastTimestamp: Date.now(),
-    quality: state.quality || 'balanced',
+    v: VERSION, land, modules: modules.map(m => ({ type: m.type, x: m.x, z: m.z })), npcs: npcs.map(n => ({ rel: r1(n.rel || 0) })),
+    plots: plots.map(p => ({ s: p.state, t: r1(p.t), c: p.crop })), player: { x: r2(s.player.x), y: r2(s.player.y), z: r2(s.player.z) },
+    harvested: s.harvested, day: s.day, energy: r1(s.energy), hunger: r1(s.hunger ?? 100), harmony: r1(s.harmony ?? 80), farmSkill: r1(s.farmSkill ?? 0), fishSkill: r1(s.fishSkill ?? 0),
+    fishCount: s.fishCount ?? 0, dayTime: s.dayTime % 24, lastTimestamp: Date.now(), quality: s.quality || 'auto',
   };
-  localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); return true; } catch { return false; }   // storage full or blocked
 }
 
-// returns saved state object or null if there is no valid save
+// The saved state, or null. Anything this version can't read, or has to convert, is copied to the backup key first,
+// because the next autosave writes over the original.
 export function loadGame() {
-  const raw = localStorage.getItem(SAVE_KEY);
+  let raw = null; try { raw = localStorage.getItem(SAVE_KEY); } catch { return null; }
   if (!raw) return null;
-  let data;
-  try { data = JSON.parse(raw); } catch { return null; }
-  if (!isValidSave(data)) return null;
-
-  data.heights.forEach((h, i) => pos.setY(i, h));
+  let d = null; try { d = JSON.parse(raw); } catch { /* handled below */ }
+  if (!isV6(d)) {
+    try { localStorage.setItem(BACKUP_KEY, raw); } catch { /* no room for a copy */ }
+    d = upgrade(d);
+    if (!d) return null;
+  }
+  for (let i = 0; i < pos.count; i++) pos.setY(i, baseHeights[i]);
+  for (const [i, h] of d.land) pos.setY(i, h);
   refreshTerrain();
   clearModules();
-  data.modules.forEach(m => placeModule(m.type, m.x, m.z));
-  data.npcs.forEach((s, i) => {
-    if (npcs[i]) {
-      Object.assign(npcs[i], { x: s.x, z: s.z });
-      if (s.rel !== undefined) npcs[i].rel = s.rel;
-    }
-  });
-  data.plots.forEach((s, i) => {
-    if (plots[i]) {
-      Object.assign(plots[i], { state: s.s, t: s.t });
-      if (s.s === 2) {
-        if (plots[i].crop) plots[i].crop.visible = true;
-        if (plots[i].fruit) plots[i].fruit.visible = true;
-      }
-    }
-  });
-  return {
-    dayTime: data.dayTime,
-    player: data.player,
-    harvested: data.harvested,
-    day: data.day,
-    energy: data.energy,
-    hunger: data.hunger ?? 100,
-    harmony: data.harmony ?? 80,
-    farmSkill: data.farmSkill ?? 0,
-    fishSkill: data.fishSkill ?? 0,
-    fishCount: data.fishCount ?? 0,
-    lastTimestamp: data.lastTimestamp ?? null,
-    quality: data.quality ?? 'balanced',
-  };
+  d.modules.forEach(m => placeModule(m.type, m.x, m.z));
+  d.npcs.forEach((n, i) => { if (npcs[i]) npcs[i].rel = n.rel; });
+  plots.forEach((p, i) => { const s = d.plots[i]; Object.assign(p, s ? { state: s.s, t: s.t, crop: s.c } : { state: 0, t: 0 }); showPlot(i); });
+  return { ...d, hunger: d.hunger ?? 100, harmony: d.harmony ?? 80, farmSkill: d.farmSkill ?? 0, fishSkill: d.fishSkill ?? 0, fishCount: d.fishCount ?? 0, lastTimestamp: d.lastTimestamp ?? null, quality: d.quality ?? 'auto' };
 }

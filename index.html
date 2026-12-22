@@ -2,321 +2,167 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:" />
+  <meta name="theme-color" content="#4169E1" />
   <link rel="icon" href="data:," />
-  <title>Homestead — 3D Living Sanctuary</title>
+  <title>Homestead</title>
   <style>
-    :root {
-      --panel: rgba(15, 23, 30, 0.78);
-      --panel-border: rgba(255, 255, 255, 0.12);
-      --accent: #6fcf5f;
-      --accent-glow: rgba(111, 207, 95, 0.35);
-      --text-main: #f0f6fc;
-      --text-muted: #94a3b8;
-    }
+    @font-face { font-family: Inter; font-weight: 400; font-display: swap; src: url('/fonts/inter-latin-400-normal.woff2') format('woff2'); }
+    @font-face { font-family: Inter; font-weight: 600; font-display: swap; src: url('/fonts/inter-latin-600-normal.woff2') format('woff2'); }
+    @font-face { font-family: Poppins; font-weight: 600; font-display: swap; src: url('/fonts/poppins-latin-600-normal.woff2') format('woff2'); }
+    @font-face { font-family: Poppins; font-weight: 700; font-display: swap; src: url('/fonts/poppins-latin-700-normal.woff2') format('woff2'); }
+    :root { --royal: #4169E1; --cobalt: #1F4FE6; --cream: #FFF8E7; --ink: #111827; --soft: #F7F9FC; --line: #E2E8F0; --muted: #475569; --edge: max(12px, env(safe-area-inset-left)); }
     * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      overflow: hidden;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-      color: var(--text-main);
-      background: #090d12;
-      user-select: none;
-    }
-    .panel {
-      position: fixed;
-      z-index: 10;
-      background: var(--panel);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-      border: 1px solid var(--panel-border);
-      border-radius: 16px;
-      padding: 14px 16px;
-      font-size: 13px;
-      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
-      transition: all 0.2s ease;
-    }
-    #hud { top: 14px; left: 14px; max-width: 320px; }
-    #clockpane { top: 14px; right: 14px; text-align: right; min-width: 210px; }
-    #hint {
-      bottom: 14px;
-      left: 50%;
-      transform: translateX(-50%);
-      font-size: 12px;
-      opacity: 0.9;
-      white-space: nowrap;
-      padding: 8px 18px;
-    }
-    #toast {
-      position: fixed;
-      z-index: 50;
-      top: 18%;
-      left: 50%;
-      transform: translateX(-50%);
-      background: rgba(15, 23, 30, 0.9);
-      backdrop-filter: blur(16px);
-      border: 1px solid var(--panel-border);
-      border-radius: 14px;
-      padding: 12px 24px;
-      font-size: 15px;
-      font-weight: 500;
-      opacity: 0;
-      transition: opacity 0.25s, transform 0.25s;
-      pointer-events: none;
-      box-shadow: 0 10px 40px rgba(0,0,0,0.4);
-    }
-    button {
-      margin: 2px;
-      padding: 6px 13px;
-      border-radius: 999px;
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      background: rgba(255, 255, 255, 0.08);
-      color: var(--text-main);
-      font-size: 12px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-    button:hover {
-      background: rgba(255, 255, 255, 0.18);
-      border-color: rgba(255, 255, 255, 0.28);
-      transform: translateY(-1px);
-    }
-    button:active { transform: translateY(0); }
-    button.active {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #0b1e0f;
-      font-weight: 600;
-      box-shadow: 0 0 14px var(--accent-glow);
-    }
-    #clock {
-      font-size: 24px;
-      font-weight: 700;
-      letter-spacing: 1.2px;
-      font-variant-numeric: tabular-nums;
-    }
-    #day-label { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
-    #harvest { color: var(--accent); font-weight: 600; }
-    #npc-status {
-      margin-top: 10px;
-      color: #cbd5e1;
-      white-space: pre-line;
-      line-height: 1.55;
-      font-size: 12px;
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
-      padding-top: 8px;
-    }
-    .row { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-    #title {
-      font-weight: 700;
-      font-size: 15px;
-      margin-bottom: 8px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-    #fps-badge {
-      font-size: 11px;
-      font-weight: 600;
-      color: #a3e635;
-      background: rgba(163, 230, 53, 0.15);
-      padding: 2px 7px;
-      border-radius: 6px;
-    }
-    #mood { font-size: 18px; margin-left: 4px; }
-    .stat-bar {
-      width: 140px;
-      height: 7px;
-      border-radius: 99px;
-      background: rgba(255, 255, 255, 0.12);
-      margin: 3px 0 2px auto;
-      overflow: hidden;
-    }
-    #energy-fill {
-      height: 100%;
-      width: 100%;
-      border-radius: 99px;
-      transition: width 0.3s;
-      background: linear-gradient(90deg, #e4572e, #f3a712, var(--accent));
-    }
-    #hunger-fill {
-      height: 100%;
-      width: 100%;
-      border-radius: 99px;
-      transition: width 0.3s;
-      background: linear-gradient(90deg, #db2b39, #f3a712, #c9d478);
-    }
-    #harmony-fill {
-      height: 100%;
-      width: 100%;
-      border-radius: 99px;
-      transition: width 0.3s;
-      background: linear-gradient(90deg, #a855f7, #38bdf8, #4ade80);
-    }
-    .bar-label { font-size: 10px; color: var(--text-muted); text-align: right; margin-top: 4px; }
-    
-    /* Offline Chronicle Modal */
-    #offline-modal {
-      display: none;
-      position: fixed;
-      z-index: 100;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      width: 90%;
-      max-width: 440px;
-      background: rgba(15, 23, 30, 0.92);
-      backdrop-filter: blur(20px);
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      border-radius: 20px;
-      padding: 22px;
-      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
-      animation: modalFadeIn 0.3s ease;
-    }
-    @keyframes modalFadeIn {
-      from { opacity: 0; transform: translate(-50%, -46%); }
-      to { opacity: 1; transform: translate(-50%, -50%); }
-    }
-    .modal-title {
-      font-size: 18px;
-      font-weight: 700;
-      margin-bottom: 8px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      color: #ffd700;
-    }
-    .modal-time { font-size: 13px; color: #94a3b8; margin-bottom: 14px; }
-    .modal-section {
-      background: rgba(255, 255, 255, 0.05);
-      border-radius: 12px;
-      padding: 12px;
-      margin-bottom: 12px;
-      font-size: 13px;
-      line-height: 1.6;
-    }
-    .modal-btn {
-      width: 100%;
-      padding: 10px;
-      font-size: 14px;
-      background: var(--accent);
-      color: #0b1e0f;
-      font-weight: 700;
-      border: none;
-      border-radius: 12px;
-      cursor: pointer;
-      margin-top: 6px;
-    }
-    .modal-btn:hover { background: #82e872; }
+    [hidden] { display: none !important; }
+    html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #cfe6f5; color: var(--ink); font: 14px/1.45 Inter, system-ui, sans-serif; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+    canvas { display: block; touch-action: none; }
+    h2 { font: 700 20px/1.2 Poppins, sans-serif; margin: 0; }
+    a { color: var(--cobalt); }
+    button { font: 600 14px/1 Inter, sans-serif; min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; }
+    button:hover { border-color: var(--royal); }
+    button:focus-visible, a:focus-visible { outline: 3px solid var(--royal); outline-offset: 2px; }
+    button.active, .primary { background: var(--royal); border-color: var(--royal); color: #fff; }
+    .card { background: rgb(255 255 255 / .93); border-radius: 14px; box-shadow: 0 2px 14px rgb(17 24 39 / .16); }
 
-    /* Floating Overhead Emotes Container */
-    #overhead-container {
-      position: fixed;
-      top: 0;
-      left: 0;
-      width: 100vw;
-      height: 100vh;
-      pointer-events: none;
-      z-index: 5;
-      overflow: hidden;
+    #hud { position: fixed; z-index: 10; top: max(12px, env(safe-area-inset-top)); left: var(--edge); padding: 10px 14px; width: 214px; }
+    #when { display: flex; align-items: baseline; gap: 8px; }
+    #clock { font: 700 22px/1.1 Poppins, sans-serif; font-variant-numeric: tabular-nums; }
+    #day-label { font-weight: 600; font-size: 13px; }
+    #place { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .stat { display: grid; grid-template-columns: 62px 1fr; align-items: center; font-size: 12px; margin-top: 5px; }
+    .bar { height: 7px; border-radius: 9px; background: var(--line); overflow: hidden; }
+    .bar i { display: block; height: 100%; width: 100%; border-radius: 9px; transform-origin: left; transition: transform .3s; }
+    #energy i { background: #E88A1A; } #hunger i { background: #3E9A54; } #harmony i { background: var(--royal); }
+    #tally { margin-top: 8px; font-size: 13px; font-weight: 600; }
+
+    #top-right { position: fixed; z-index: 10; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); display: flex; gap: 8px; }
+    #top-right button { box-shadow: 0 2px 10px rgb(17 24 39 / .16); }
+    #tools { position: fixed; z-index: 10; top: max(62px, calc(env(safe-area-inset-top) + 50px)); right: max(12px, env(safe-area-inset-right)); padding: 10px; display: flex; flex-wrap: wrap; gap: 6px; max-width: 330px; }
+    #tools p { width: 100%; margin: 0 0 2px; font-size: 13px; color: var(--muted); }
+
+    #act { position: fixed; z-index: 12; left: 50%; bottom: max(22px, env(safe-area-inset-bottom)); transform: translateX(-50%); min-height: 44px; padding: 0 20px; border-radius: 22px; box-shadow: 0 4px 18px rgb(17 24 39 / .28); white-space: nowrap; }
+    #act kbd { font: 600 12px/1 Inter, sans-serif; background: rgb(255 255 255 / .25); border-radius: 5px; padding: 3px 7px; margin-right: 8px; }
+    #toast { position: fixed; z-index: 50; top: 15%; left: 50%; transform: translateX(-50%); padding: 11px 20px; font-weight: 600; font-size: 15px; text-align: center; width: max-content; max-width: min(520px, 90vw); opacity: 0; transition: opacity .25s; pointer-events: none; }
+    #toast.gold { background: var(--cream); border: 2px solid #F2C14E; }
+    #dot { position: fixed; top: 50%; left: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff; box-shadow: 0 0 4px rgb(0 0 0 / .6); pointer-events: none; z-index: 5; }
+    #fps { position: fixed; z-index: 9; right: 14px; bottom: 10px; font-size: 12px; font-weight: 600; color: #fff; text-shadow: 0 1px 3px #000; pointer-events: none; }
+    #tags { position: fixed; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+    .tag { position: absolute; left: 0; top: 0; padding: 3px 10px; border-radius: 12px; background: rgb(255 255 255 / .9); font-weight: 600; font-size: 12px; white-space: nowrap; will-change: transform; }
+
+    #tour { position: fixed; z-index: 11; left: 50%; bottom: 82px; transform: translateX(-50%); padding: 14px 16px; width: min(430px, calc(100vw - 24px)); }
+    #tour p { margin: 2px 0 12px; color: var(--muted); font-size: 13px; }
+    #tour .row { display: flex; gap: 8px; }
+    #tour .row .primary { flex: 1; }
+
+    #stick { position: fixed; z-index: 8; width: 116px; height: 116px; left: 26px; bottom: 34px; border-radius: 50%; background: rgb(255 255 255 / .28); border: 2px solid rgb(255 255 255 / .6); pointer-events: none; }
+    #knob { position: absolute; width: 50px; height: 50px; left: 31px; top: 31px; border-radius: 50%; background: rgb(255 255 255 / .85); }
+
+    dialog { border: 0; border-radius: 18px; padding: 22px; width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; color: var(--ink); background: #fff; box-shadow: 0 20px 60px rgb(17 24 39 / .4); }
+    dialog::backdrop { background: rgb(17 24 39 / .45); }
+    dialog h2 + p { margin: 6px 0 14px; color: var(--muted); }
+    dialog h3 { font: 600 14px/1 Poppins, sans-serif; margin: 18px 0 8px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; font-size: 13px; }
+    dt { font-weight: 600; } dd { margin: 0; color: var(--muted); }
+    #people { margin: 0; padding: 0; list-style: none; font-size: 13px; }
+    #people li { padding: 5px 0; border-top: 1px solid var(--line); }
+    #slow { position: fixed; z-index: 30; left: 50%; bottom: 82px; transform: translateX(-50%); width: min(480px, calc(100vw - 24px)); padding: 14px 16px; background: var(--cream); }
+    #slow p { margin: 4px 0 10px; }
+    #loading { position: fixed; inset: 0; z-index: 60; display: grid; place-content: center; text-align: center; background: var(--cream); transition: opacity .4s; }
+    #loading.gone { opacity: 0; pointer-events: none; }
+    @media (max-width: 600px), (max-height: 460px) {
+      #hud { width: 156px; padding: 8px 10px; } #top-right { flex-direction: column-reverse; align-items: flex-end; } #tools { top: 160px; }
+      .stat { grid-template-columns: 1fr; margin-top: 3px; } .stat span { display: none; }
+      #clock { font-size: 18px; } #day-label { font-size: 12px; } #tally, #place { font-size: 12px; }
+      #act { bottom: max(34px, env(safe-area-inset-bottom)); left: auto; right: 20px; transform: none; min-height: 56px; border-radius: 28px; max-width: 58vw; white-space: normal; line-height: 1.2; }
+      #tour, #slow { bottom: 160px; } #fps { display: none; } #toast { top: 24%; }
     }
-    .npc-tag {
-      position: absolute;
-      transform: translate(-50%, -100%);
-      background: rgba(15, 23, 30, 0.75);
-      backdrop-filter: blur(8px);
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      border-radius: 20px;
-      padding: 3px 9px;
-      font-size: 11px;
-      font-weight: 600;
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      white-space: nowrap;
-      transition: opacity 0.2s;
-    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
   </style>
 </head>
 <body>
-  <div id="overhead-container"></div>
+  <div id="loading"><h2>Homestead</h2><p id="loading-text">Opening the farm…</p></div>
+  <div id="tags" aria-hidden="true"></div>
 
-  <div id="hud" class="panel">
-    <div id="title">
-      <span>🏡 My Homestead</span>
-      <span id="fps-badge">60 FPS</span>
-    </div>
-    <div>
-      <button id="mode-play" class="active">Play</button>
-      <button id="mode-orbit">Orbit</button>
-      <button id="mode-sculpt">Sculpt</button>
-      <button id="mode-build">Build</button>
-    </div>
-    <div class="row">
-      <button id="save">Save</button>
-      <button id="load">Load</button>
-      <button id="mute">🔊</button>
-      <button id="quality-btn" title="Toggle Graphics/Performance Preset">⚡ Balanced</button>
-      <button id="cam-view-btn" title="Toggle 1st Person / 3rd Person View (Key: V)">👁️ Smart FPV</button>
-      <button id="villa-tour" title="Jump through the villa's main rooms">🏛️ Villa Tour</button>
-      <button id="gp-test">🎮</button>
-      <span id="gp-status" style="opacity:.7;font-size:12px"></span>
-    </div>
-    <div id="sculpt-opts" class="row" hidden>
-      <button id="brush-raise" class="active">Raise</button><button id="brush-lower">Lower</button>
-    </div>
-    <div id="build-opts" class="row" hidden>
-      <button id="mod-wall" class="active">Wall</button><button id="mod-floor">Floor</button><button id="mod-roof">Roof</button>
-    </div>
-    <div id="npc-status"></div>
+  <div id="hud" class="card">
+    <div id="when"><span id="clock">08:00</span><span id="day-label">Day 1</span></div>
+    <div id="place">Homestead</div>
+    <div class="stat"><span>Energy</span><div class="bar" id="energy" role="meter" aria-label="Energy" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>
+    <div class="stat"><span>Food</span><div class="bar" id="hunger" role="meter" aria-label="Food" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>
+    <div class="stat"><span>Harmony</span><div class="bar" id="harmony" role="meter" aria-label="Harmony" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>
+    <div id="tally"></div>
   </div>
 
-  <div id="fp-crosshair" style="display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:6px;height:6px;background:rgba(255,255,255,0.75);border-radius:50%;pointer-events:none;z-index:20;box-shadow:0 0 4px rgba(0,0,0,0.5)"></div>
-
-
-  <div id="clockpane" class="panel">
-    <div id="clock">08:00</div>
-    <div id="day-label">Day 1 · <span id="mood">🙂</span></div>
-    <div id="season-label" class="bar-label">Spring</div>
-    <div id="location-label" class="bar-label">Villa approach · Ground level</div>
-    
-    <div class="bar-label">Energy</div>
-    <div id="energy-bar" class="stat-bar"><div id="energy-fill"></div></div>
-    
-    <div class="bar-label">Hunger</div>
-    <div id="hunger-bar" class="stat-bar"><div id="hunger-fill"></div></div>
-
-    <div class="bar-label">Work-Life Harmony 🌿</div>
-    <div id="harmony-bar" class="stat-bar"><div id="harmony-fill"></div></div>
-
-    <div style="margin-top:7px; font-size:12px;">
-      Harvested: <span id="harvest">0</span> 🎃 · Fish: <span id="fish-count">0</span> 🎣 · <span id="farm-level" style="opacity:.8">Lv.1</span> 🌾
-    </div>
+  <div id="top-right">
+    <button id="tour-btn">House tour</button>
+    <button id="cam-btn">View</button>
+    <button id="menu-btn">Menu</button>
   </div>
 
-  <!-- Offline Chronicle Modal -->
-  <div id="offline-modal">
-    <div class="modal-title">🌅 While You Were Away...</div>
-    <div id="offline-time" class="modal-time">Away for 45 minutes · 3 In-Game Days</div>
-    <div id="offline-details" class="modal-section">
-      • Alice tended the farm and harvested crops.<br>
-      • Bob produced 3 jars of golden honey.<br>
-      • Charlie surveyed the property.<br>
-      • Biscuit guarded the porch and rested happily.
-    </div>
-    <div id="offline-rewards" class="modal-section" style="border-left: 3px solid var(--accent); color:#a7f3d0;">
-      ✨ Full energy restored & Harmony replenished!
-    </div>
-    <button id="offline-close-btn" class="modal-btn">Welcome Back 🌿</button>
+  <div id="tools" class="card" hidden>
+    <p id="tools-text"></p>
+    <span id="sculpt-opts" hidden><button id="brush-raise" class="active">Raise</button> <button id="brush-lower">Lower</button></span>
+    <span id="build-opts" hidden><button id="mod-wall" class="active">Wall</button> <button id="mod-floor">Floor</button> <button id="mod-roof">Roof</button> <button id="mod-remove">Remove</button></span>
+    <button id="tools-done" class="primary">Back to the farm</button>
   </div>
 
-  <div id="e-hint" style="position:fixed;z-index:20;bottom:58px;left:50%;transform:translateX(-50%);font-size:13px;font-weight:600;background:rgba(15,23,30,0.85);backdrop-filter:blur(10px);border-radius:24px;padding:7px 18px;pointer-events:none;transition:opacity .2s;opacity:0;border:1px solid rgba(255,255,255,0.18);box-shadow:0 4px 20px rgba(0,0,0,0.4)"></div>
-  <div id="hint" class="panel">WASD move · Shift run · drag look · E interact</div>
-  <div id="gp-debug" style="display:none;position:fixed;z-index:30;bottom:70px;right:14px;background:rgba(0,0,0,.88);color:#fff;font-size:11px;font-family:monospace;padding:12px;border-radius:10px;min-width:220px;max-height:260px;overflow:auto"></div>
-  <div id="toast"></div>
+  <div id="tour" class="card" hidden>
+    <h2 id="tour-name"></h2>
+    <p id="tour-info"></p>
+    <div class="row"><button id="tour-prev" aria-label="Previous room">←</button><button id="tour-next" class="primary">Next room</button><button id="tour-end">Look around</button></div>
+  </div>
+
+  <div id="slow" class="card" hidden>
+    <strong>Your browser is not using the graphics card</strong>
+    <p>The game is running in a simple mode, so it may still be slow. In Chrome or Edge, open Settings, then System, turn on “Use graphics acceleration when available” and restart the browser.</p>
+    <button id="slow-ok">OK</button>
+  </div>
+
+  <button id="act" class="primary" hidden></button>
+  <div id="stick" hidden><div id="knob"></div></div>
+  <div id="dot" hidden></div>
+  <div id="fps"></div>
+  <div id="toast" class="card" role="status"></div>
+
+  <dialog id="menu" aria-labelledby="menu-title">
+    <h2 id="menu-title">Paused</h2>
+    <p>Your farm saves itself every 20 seconds, in this browser.</p>
+    <div class="grid">
+      <button id="resume" class="primary">Resume</button>
+      <button id="save">Save now</button>
+      <button id="load">Go back to last save</button>
+      <button id="mute">Sound: on</button>
+      <button id="quality-btn">Graphics: automatic</button>
+      <button id="fps-btn">Show FPS</button>
+    </div>
+    <h3>Shape the farm</h3>
+    <div class="grid">
+      <button id="mode-orbit">Look from above</button>
+      <button id="mode-sculpt">Sculpt the land</button>
+      <button id="mode-build">Build walls and roofs</button>
+    </div>
+    <h3>Neighbours</h3>
+    <ul id="people"></ul>
+    <h3>Controls</h3>
+    <dl>
+      <dt>Walk</dt><dd>W A S D or arrow keys. On a phone, the left thumb</dd>
+      <dt>Run</dt><dd>Hold Shift. On a phone, push the stick all the way</dd>
+      <dt>Look</dt><dd>Drag. Scroll to zoom</dd>
+      <dt>Do something</dt><dd>E, or tap the blue button</dd>
+      <dt>Change view</dt><dd>V</dd>
+      <dt>Menu</dt><dd>Esc or P</dd>
+      <dt>Gamepad</dt><dd>Sticks to walk and look, A to act, Start for the menu</dd>
+    </dl>
+  </dialog>
+
+  <dialog id="away" aria-labelledby="away-title">
+    <h2 id="away-title">While you were away</h2>
+    <p id="away-time"></p>
+    <ul id="away-list"></ul>
+    <button id="away-ok" class="primary">Back to the farm</button>
+  </dialog>
 
   <script type="module" src="/src/main.js"></script>
 </body>

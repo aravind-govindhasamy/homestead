@@ -1,8 +1,8 @@
 // Offline simulation and catch-up engine
-import { plots } from './farm.js';
+import { plots, showPlot, GROW_TIME } from './farm.js';
 import { npcs } from './npcs.js';
 
-export const GAME_HOURS_PER_SEC = 0.1; // 1 real sec = 0.1 game hour (4 min per in-game day)
+export const GAME_HOURS_PER_SEC = 0.04; // one game day takes 10 minutes
 
 /**
  * Calculates offline progress when reopening the tab or resuming after time away.
@@ -21,7 +21,7 @@ export function simulateOfflineProgress(state, lastTimestamp, nowTimestamp = Dat
   if (elapsedRealSec < 10) return null;
 
   // Calculate elapsed game hours (capped at 240 game hours = 10 full days max for sanity)
-  const maxElapsedSec = 240 / GAME_HOURS_PER_SEC; // 2400 real seconds = 40 mins real-time cap for bulk simulation
+  const maxElapsedSec = 240 / GAME_HOURS_PER_SEC;
   const effectiveRealSec = Math.min(elapsedRealSec, maxElapsedSec);
   const elapsedGameHours = effectiveRealSec * GAME_HOURS_PER_SEC;
   const daysPassed = Math.floor(elapsedGameHours / 24);
@@ -37,33 +37,24 @@ export function simulateOfflineProgress(state, lastTimestamp, nowTimestamp = Dat
 
   // 2. Advance Crop Growth
   let cropsMatured = 0;
-  for (const p of plots) {
-    if (p.state === 1) { // growing
-      p.t += effectiveRealSec;
-      if (p.t >= 25) {
-        p.state = 2; // ready
-        if (p.crop) p.crop.visible = true;
-        if (p.fruit) p.fruit.visible = true;
-        if (p.crop) p.crop.scale.setScalar(1);
-        cropsMatured++;
-      }
-    }
-  }
+  plots.forEach((p, i) => {
+    if (p.state !== 1) return;
+    p.t += effectiveRealSec;
+    if (p.t >= GROW_TIME) { p.state = 2; cropsMatured++; }
+    showPlot(i);
+  });
 
   // 3. Autonomous NPC Offline Productivity
-  // Alice tends and harvests mature crops, planting seeds
-  const aliceWorkHours = elapsedGameHours * 0.45; // Alice works ~45% of daylight hours
-  const aliceHarvested = Math.min(15, Math.floor(aliceWorkHours * 0.4));
+  // Selvi tends and harvests mature crops, planting seeds
+  const selviHours = elapsedGameHours * 0.45; // Selvi works ~45% of daylight hours
+  const cropBaskets = Math.min(15, Math.floor(selviHours * 0.4));
   
-  // Bob collects honey from hives
-  const bobWorkHours = elapsedGameHours * 0.4;
-  const honeyPots = Math.min(10, Math.floor(bobWorkHours * 0.3));
-
-  // Charlie tidies up and surveys
-  const charlieSurveys = Math.min(8, Math.floor(elapsedGameHours * 0.25));
+  // Murugan collects honey from hives
+  const muruganHours = elapsedGameHours * 0.4;
+  const honeyPots = Math.min(10, Math.floor(muruganHours * 0.3));
 
   // Update harvested counts
-  const totalGifts = aliceHarvested + honeyPots;
+  const totalGifts = cropBaskets + honeyPots;
   const newHarvested = (state.harvested || 0) + totalGifts;
 
   // 4. Player & Wellness Recovery
@@ -86,9 +77,8 @@ export function simulateOfflineProgress(state, lastTimestamp, nowTimestamp = Dat
     elapsedGameHours: Math.round(elapsedGameHours * 10) / 10,
     daysPassed,
     cropsMatured,
-    aliceHarvested,
+    cropBaskets,
     honeyPots,
-    charlieSurveys,
     totalGifts,
     newDay,
     newDayTime,

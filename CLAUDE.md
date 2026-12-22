@@ -1,38 +1,36 @@
 # Homestead
 
-Editable 3D dream-home web app (Three.js + Vite, vanilla JS, no framework).
-Design source: `deep-research-report.md`.
+A 3D farm life game in the browser (Three.js + Vite, vanilla JS, no framework). It is published at `/play/` on the
+BUDE MADE Homestead site, which builds it with `npm run play` in the `bude-made-3d-vault` repo.
 
 ## Commands
 
-- `npm run dev` — dev server at http://localhost:5173
-- `npm run build` — production build to `dist/` (must pass before committing)
-- `npm run preview` — serve the built `dist/`
+- `npm run dev`: dev server
+- `npm run build`: production build to `dist/`
+- `npm test`: logic test in node, about 10 s (land, walking to every room, farm, neighbours, dog, actions, saves)
+- `npm run test:e2e`: builds nothing; opens `dist/` in the installed Chrome (keyboard, phone, an old save). Pictures go to `test/shots/`; look at them after a visual change
+- `npm run perf [fast|built-in|none]`: frame rate and draw calls on each kind of graphics; fails above 250 draws or below the goals
+- `npm run bake`: exports the house again from the plan in `../bude-made-3d-vault` into `public/house/` and `src/home-data.json`
 
-## Architecture
+## How it fits together
 
-One module per domain, all state lives in the module that owns it:
+- `terrain.js`: height map, `SPOTS` (flat pads), river, lanes, ground colours by season
+- `collide.js`: solid boxes and walkable tops, `slide`, `groundAt`, rooms of the house. No three.js. Anything you can bump into calls `addSolid`
+- `nav.js`: routes for the neighbours over a 1 m grid
+- `home.js`: draws the baked Compact Duplex Lite. Never edit its shape here; change the plan and bake again
+- `house.js`: the neighbours' red-roofed house
+- `batch.js`: `piece`, `fuse`, `bar`, `batch`: build things from coloured pieces and merge them into one mesh
+- `plants.js`: instanced plants with wind in the shader; `lamps.js`: any number of lamps, four real lights
+- `environment.js`: sky, sun, weather, water, scenery; `farm.js`, `animals.js`, `npcs.js`, `dog.js`, `player.js`
+- `interact.js`: one table with every action. The first entry that fits is both the hint and the action
+- `quality.js`: steps from bloom down to a mode for browsers without a graphics card; `input.js`: keys, touch, gamepad
+- `save.js`: localStorage, version 6. Everything read is checked. A save it can't use is copied to `homestead-save-backup` first
+- `main.js`: state, camera, menus, loop
 
-- `src/terrain.js` — value-noise heightmap, `SPOTS` flattened pads (house/farm/pond/hives), `terrainHeightAt`, `sculptAt`
-- `src/environment.js` — Sky addon + sun/hemi lights, `updateDay(dayTime)`, renderer config (ACES), instanced trees/rocks/flowers, pond water, beehives, farm fence
-- `src/player.js` — `createCharacter` (shared with NPCs), `updatePlayer` (WASD relative to camera yaw), limb-swing animation
-- `src/house.js` — modern house group; `userData.light` is the interior evening light
-- `src/farm.js` — `plots` state machine (empty/growing/ready), `interactFarm` for E-key plant/harvest
-- `src/buildings.js` — build-mode module defs (wall/floor/roof), grid snap, place/remove, `reglueModules` after terrain edits
-- `src/npcs.js` — NPC list + waypoint FSM (`updateNPC`), task points derived from `SPOTS`
-- `src/save.js` — localStorage save/load, schema v2; **all loaded data is validated in `isValidSave` — keep that in sync with any schema change**
-- `src/main.js` — scene assembly, input modes (Play/Orbit/Sculpt/Build), third-person camera, HUD wiring, render loop
+## Rules
 
-`npm test` runs `test/smoke.mjs` — a node-only logic check (terrain, farm growth,
-player movement, NPC schedule, dog). Run it after changing any of those modules.
-
-`npm run test:e2e` (dev server must be running) boots the app in headless system
-Chrome/Edge via puppeteer-core, fails on console errors/404s, and saves
-`test/screenshot-day.png` + `test/screenshot-night.png` — look at them after
-visual changes. `window.homestead.setTime(h)` is the debug hook it uses.
-
-## Conventions
-
-- Deliberate simplifications are marked with `ponytail:` comments naming the upgrade path (e.g. navmesh, cloud sync). Check those before adding a dependency — the upgrade may already be mapped.
-- No new dependencies without need: currently only `three` (runtime) and `vite` (dev).
-- localStorage is treated as untrusted input; anything read from it goes through validation before touching the scene.
+- Speed first: still things go through `fuse` or `batch`, repeated things are instanced, no new `PointLight` or one-off materials
+- Shadows are redrawn only when the sun or the player has moved; moving things use the round `blobs` shadows
+- The page has a strict Content-Security-Policy: no outside files, fonts or scripts
+- Deliberate shortcuts are marked with `ponytail:` comments that name the upgrade
+- Only `three` at run time, `vite` and `puppeteer-core` for development

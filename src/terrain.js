@@ -7,11 +7,11 @@ export const WATER_LEVEL = -0.75;
 // areas flattened into the terrain so the houses, farm, pasture, pond and forest hives sit naturally
 export const SPOTS = {
   house: { x: 0, z: 0, r: 11, h: 0.3 },
-  duplex: { x: 30, z: 0, r: 24, h: 0.1 },
+  home: { x: 34, z: 0, r: 27, h: 0.1 },   // Compact Duplex Lite and its whole plot, 31 × 43 m
   farm: { x: -24, z: 22, r: 18, h: 0.4 },
   pasture: { x: -36, z: -10, r: 16, h: 0.3 },
   pond: { x: -15, z: -25, r: 9, h: -2.2 },
-  hives: { x: 42, z: -42, r: 14, h: 0.6 },
+  hives: { x: 44, z: -46, r: 14, h: 0.6 },
 };
 
 
@@ -32,36 +32,32 @@ const smooth = (a, b, t) => {
 };
 
 export function riverCenterX(z) {
-  return -12 + Math.sin(z * 0.07) * 7.5 + Math.cos(z * 0.03) * 2.5;
+  return -14.5 + 7.5 * smooth(5, 19, z) + Math.sin(z * 0.11);   // west of the neighbours' house, then east of the farm
 }
 
 function baseHeight(x, z) {
   let h = valueNoise(x * 0.025 + 10, z * 0.025 + 10) * 7 + valueNoise(x * 0.09, z * 0.09) * 1.6 - 3.2;
   
+  if (h < 0.3) h = 0.3 + (h - 0.3) * 0.08;   // no dry hollows below the water line
+  h += (0.3 - h) * smooth(54, 68, Math.max(Math.abs(x), Math.abs(z)));   // level with the plain outside the map
+
   // Flatten for standard circular pads
   for (const [name, s] of Object.entries(SPOTS)) {
-    if (name === 'duplex') continue; // Handled with rectangular box below
+    if (name === 'home') continue; // Handled with rectangular box below
     const w = smooth(1, 0.45, Math.hypot(x - s.x, z - s.z) / s.r);
     h = h + (s.h - h) * w;
   }
 
-  // Completely flatten terrain under the Villa and its grounds (28m x 36m estate)
-  const dxDup = Math.abs(x - SPOTS.duplex.x);
-  const dzDup = Math.abs(z - SPOTS.duplex.z);
-  if (dxDup < 20 && dzDup < 24) {
-    const edgeDist = Math.max(dxDup / 20, dzDup / 24);
-    const wDup = smooth(1, 0.7, edgeDist);
-    h = h + (SPOTS.duplex.h - h) * wDup;
-  }
+  // the home plot is dead flat out to 2.5 m past its compound wall, then eases into the land
+  const past = Math.max(Math.abs(x - SPOTS.home.x) - 18.2, Math.abs(z - SPOTS.home.z) - 23.8);
+  if (past < 7) h = h + (SPOTS.home.h - h) * smooth(7, 0, past);
 
 
   // Carve winding river bed
   const rx = riverCenterX(z);
   const distToRiver = Math.abs(x - rx);
-  if (distToRiver < 5.0 && Math.hypot(x - SPOTS.house.x, z - SPOTS.house.z) > 12) {
-    const riverDepth = (1 - (distToRiver / 5.0) ** 2) * 1.4;
-    h = Math.min(h, -0.6 - riverDepth * 0.8);
-  }
+  if (distToRiver < 5) h = Math.min(h, -0.6 - (1 - (distToRiver / 5) ** 2) * 1.12);
+  else if (distToRiver < 8) h = Math.min(h, -0.6 + (h + 0.6) * smooth(5, 8, distToRiver));   // sloping banks
 
   return h;
 }
@@ -73,22 +69,43 @@ export const pos = terrainGeo.attributes.position;
 for (let i = 0; i < pos.count; i++) pos.setY(i, baseHeight(pos.getX(i), pos.getZ(i)));
 terrainGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3));
 
-const sand = new THREE.Color(0xcfc08b), grassLo = new THREE.Color(0x79a84e),
-  grassHi = new THREE.Color(0x5d8f3e), rock = new THREE.Color(0x9b968c);
+export const BRIDGES = [18, -12];
+export const onBridge = (x, z) => BRIDGES.some(b => Math.abs(z - b) < 1.2 && Math.abs(x - riverCenterX(b)) < 5.2);
+
+// red-earth lanes between the places people walk to, painted into the ground
+export const LANES = [
+  [[37.2, 23], [37, 27], [24, 28], [12, 22], [2, 14], [0, 10.6]], [[12, 22], [4, 19], [-4, 18.4], [-15, 18.4]],
+  [[2, 14], [10, 4], [9, -10], [-3, -12], [-20, -12], [-23, -10]], [[-3, -12], [-3.4, -22]], [[9, -10], [13, -28], [30, -30], [38, -40]],
+];
+const segDist = (x, z, [ax, az], [bx, bz]) => {
+  const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+  return Math.hypot(x - ax - dx * t, z - az - dz * t);
+};
+export function laneDist(x, z) { let d = Infinity; for (const l of LANES) for (let i = 1; i < l.length; i++) d = Math.min(d, segDist(x, z, l[i - 1], l[i])); return d; }
+
+// ground colours by season: [short grass, deep grass]
+const GRASS = [[0xa9a85a, 0x8d9a4a], [0x74a848, 0x4f8a38], [0x6aa544, 0x46843a], [0x8fae52, 0x6a9443]].map(p => p.map(c => new THREE.Color(c)));
+const wetSand = new THREE.Color(0xb98d5e), redSoil = new THREE.Color(0xb98058), laneSoil = new THREE.Color(0xb0714e), rock = new THREE.Color(0x9b8d7c);
+let season = 0;
+const lane = new Float32Array(pos.count), patch = new Float32Array(pos.count);
+for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i); lane[i] = laneDist(x, z); patch[i] = valueNoise(x * 0.16 + 40, z * 0.16 + 9); }
 function recolorTerrain() {
-  const col = terrainGeo.attributes.color;
-  const c = new THREE.Color();
+  const col = terrainGeo.attributes.color, c = new THREE.Color(), [lo, hi] = GRASS[season];
   for (let i = 0; i < pos.count; i++) {
     const h = pos.getY(i);
-    c.lerpColors(sand, grassLo, smooth(-0.45, 0.25, h));
-    c.lerp(grassHi, smooth(1.5, 3.5, h) * 0.8);
+    c.lerpColors(lo, hi, patch[i]);
+    c.lerp(redSoil, smooth(0.66, 0.9, patch[i]) * 0.4);
+    c.lerp(wetSand, 1 - smooth(-0.62, -0.2, h));
     c.lerp(rock, smooth(4.2, 6, h));
-    c.offsetHSL(0, 0, (noise2(i, 7) - 0.5) * 0.045);
+    c.lerp(laneSoil, smooth(2.1, 1.0, lane[i]) * 0.92);
+    c.offsetHSL(0, 0, (noise2(i, 7) - 0.5) * 0.03);
     col.setXYZ(i, c.r, c.g, c.b);
   }
   col.needsUpdate = true;
 }
+export function setTerrainSeason(s) { if (s !== season) { season = s; recolorTerrain(); } }
 
+export const baseHeights = Float32Array.from({ length: pos.count }, (_, i) => pos.getY(i));
 export function refreshTerrain() {
   pos.needsUpdate = true;
   terrainGeo.computeVertexNormals();
@@ -96,27 +113,23 @@ export function refreshTerrain() {
 }
 refreshTerrain();
 
-export const terrain = new THREE.Mesh(
-  terrainGeo,
-  new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 })
-);
+export const terrain = new THREE.Mesh(terrainGeo, new THREE.MeshLambertMaterial({ vertexColors: true }));
 terrain.receiveShadow = true;
 
+// height of the drawn surface: blends the four corners of the grid square
 export function terrainHeightAt(x, z) {
-  // nearest-vertex sample; good enough for characters on gentle terrain
-  const gx = Math.round((x / SIZE + 0.5) * SEGS), gz = Math.round((z / SIZE + 0.5) * SEGS);
-  const cx = Math.max(0, Math.min(SEGS, gx)), cz = Math.max(0, Math.min(SEGS, gz));
-  return pos.getY(cz * (SEGS + 1) + cx);
+  const gx = Math.max(0, Math.min(SEGS - 1e-4, (x / SIZE + 0.5) * SEGS)), gz = Math.max(0, Math.min(SEGS - 1e-4, (z / SIZE + 0.5) * SEGS));
+  const i = Math.floor(gx), k = Math.floor(gz), u = gx - i, v = gz - k, o = k * (SEGS + 1) + i;
+  return (pos.getY(o) * (1 - u) + pos.getY(o + 1) * u) * (1 - v) + (pos.getY(o + SEGS + 1) * (1 - u) + pos.getY(o + SEGS + 2) * u) * v;
 }
 
+// houses stand on their pads: the land under them can't be sculpted
+const locked = (x, z) => (Math.abs(x - SPOTS.home.x) < 18.5 && Math.abs(z - SPOTS.home.z) < 24) || (Math.abs(x) < 8.5 && z > -8.5 && z < 11.5);
 export function sculptAt(point, dir) {
   const radius = 5, strength = 3;
   for (let i = 0; i < pos.count; i++) {
-    const d = Math.hypot(pos.getX(i) - point.x, pos.getZ(i) - point.z);
-    if (d < radius) {
-      const falloff = Math.cos((d / radius) * Math.PI * 0.5) ** 2;
-      pos.setY(i, pos.getY(i) + dir * strength * falloff * 0.05);
-    }
+    const x = pos.getX(i), z = pos.getZ(i), d = Math.hypot(x - point.x, z - point.z);
+    if (d < radius && !locked(x, z)) pos.setY(i, Math.max(-6, Math.min(14, pos.getY(i) + dir * strength * Math.cos((d / radius) * Math.PI * 0.5) ** 2 * 0.05)));
   }
   refreshTerrain();
 }

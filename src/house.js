@@ -1,44 +1,19 @@
 import * as THREE from 'three';
 import { SPOTS, terrainHeightAt } from './terrain.js';
 
-import { duplexSurfaceAt } from './duplex.js';
+import { addSolid, addTop } from './collide.js';
+import { addLamp } from './lamps.js';
+import { batch } from './batch.js';
 
-// Walkable surface height for the house and verandah
-export function houseSurfaceAt(x, z) {
-  const hx = x - SPOTS.house.x, hz = z - SPOTS.house.z;
-  // Main interior floor: 13.2m x 13.2m
-  if (Math.abs(hx) <= 6.5 && hz >= -6.5 && hz <= 6.5) return SPOTS.house.h + 0.35;
-  // Front sitout verandah: 9.2m wide, extends from z=6.5 to z=9.3
-  if (Math.abs(hx) <= 4.6 && hz > 6.5 && hz <= 9.3) return SPOTS.house.h + 0.18;
-  return -Infinity;
-}
-
-export const groundAt = (x, z, referenceY) => Math.max(
-  terrainHeightAt(x, z),
-  houseSurfaceAt(x, z),
-  duplexSurfaceAt(x, z, referenceY),
-);
-
-
-/**
- * Creates a master-crafted luxury homestead mansion:
- * - Grand living room with sofa, coffee table, stone fireplace, library bookshelf
- * - Master bedroom suite with king bed, duvet, nightstands, wardrobe, vanity
- * - Chef's country kitchen with L-counter, granite tops, sink, stove, fridge, spice racks, kitchen island
- * - Elegant dining room with 4-seater oak table, chairs, table runner, fruit bowl, chandelier
- * - Central sunlit courtyard (Nadumuttam) with Tulsi pedestal and open skylight
- * - Mindfulness & Puja sanctuary with tiered brass lamps and meditation cushion
- * - Front sitout verandah with traditional Charupadi bench, pillars, and planters
- * - High vaulted cathedral ceilings with exposed timber rafters and terracotta hip roof
- */
+// The red-roofed house where the neighbours live.
 export function createHouse() {
   const g = new THREE.Group();
 
   // ─── Materials Palette ───────────────────────────────────────────
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xf4eee2, roughness: 0.85 });
   const innerWallMat = new THREE.MeshStandardMaterial({ color: 0xfaede0, roughness: 0.9 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0xb3441e, roughness: 0.9, side: THREE.DoubleSide });
-  const teakMat = new THREE.MeshStandardMaterial({ color: 0x3d200a, roughness: 0.75 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xc0603e, roughness: 0.9, side: THREE.DoubleSide });
+  const teakMat = new THREE.MeshStandardMaterial({ color: 0x6b4128, roughness: 0.75 });
   const oakMat = new THREE.MeshStandardMaterial({ color: 0xa87c4f, roughness: 0.65 });
   const floorWoodMat = new THREE.MeshStandardMaterial({ color: 0x6e4524, roughness: 0.6 });
   const stoneMat = new THREE.MeshStandardMaterial({ color: 0xb5ab9a, roughness: 0.95 });
@@ -108,13 +83,14 @@ export function createHouse() {
   box(wallMat, 4.4, wallH, 0.35,  4.2, wallY, 6.4);
   box(wallMat, 4.2, 0.8, 0.35, 0, 3.35, 6.4); // Wall above entrance door
   
-  // Teak Entrance Door Frame & Carved Double Doors
-  box(teakMat, 2.4, 2.7, 0.4, 0, 1.4, 6.4);
-  box(teakMat, 0.96, 2.5, 0.08, -0.52, 1.3, 6.42); // Left Door
-  box(teakMat, 0.96, 2.5, 0.08,  0.52, 1.3, 6.42); // Right Door
-  // Brass Door Handles & Knockers
-  box(brassMat, 0.06, 0.25, 0.12, -0.15, 1.3, 6.5);
-  box(brassMat, 0.06, 0.25, 0.12,  0.15, 1.3, 6.5);
+  // Teak door frame, with both leaves standing open
+  for (const s of [-1, 1]) {
+    box(wallMat, 0.85, wallH - 0.8, 0.35, s * 1.62, wallY - 0.4, 6.4);
+    box(teakMat, 0.14, 2.8, 0.42, s * 1.16, 1.55, 6.4);
+    box(teakMat, 0.08, 2.6, 0.98, s * 1.1, 1.5, 5.75);
+    box(brassMat, 0.1, 0.25, 0.06, s * 1.1, 1.4, 5.35);
+  }
+  box(teakMat, 2.46, 0.14, 0.42, 0, 2.9, 6.4);
 
   // Exterior Windows with garden views
   addWindow(-6.4, 1.9, -3.8, 'x', 1.8, 1.4); // Bedroom West window
@@ -207,45 +183,26 @@ export function createHouse() {
   cup2.position.set(-4.1, 0.64, 2.9);
   g.add(cup2);
 
-  // Stone Fireplace & Hearth on West Wall
-  box(stoneMat, 0.7, 1.6, 2.0, -6.1, 0.95, 1.4); // Fireplace masonry body
-  box(graniteMat, 1.0, 0.12, 2.4, -5.9, 0.22, 1.4); // Hearth stone base
-  box(teakMat, 0.9, 0.14, 2.2, -6.0, 1.78, 1.4); // Wooden mantelpiece shelf
-  // Fireplace Fire Cavity & Glowing Logs
-  box(new THREE.MeshBasicMaterial({ color: 0x111111 }), 0.5, 0.8, 1.2, -6.0, 0.65, 1.4, false);
-  const fireLog = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.7, 6), teakMat);
-  fireLog.rotation.z = Math.PI / 2;
-  fireLog.position.set(-5.9, 0.36, 1.4);
-  g.add(fireLog);
-  const fireFlame = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.4, 6),
-    new THREE.MeshBasicMaterial({ color: 0xff6a00 }));
-  fireFlame.position.set(-5.9, 0.55, 1.4);
-  g.add(fireFlame);
-  // Mantel clock & brass candlesticks
-  box(oakMat, 0.16, 0.25, 0.35, -5.9, 1.95, 1.4);
-  box(brassMat, 0.08, 0.28, 0.08, -5.9, 1.98, 0.75);
-  box(brassMat, 0.08, 0.28, 0.08, -5.9, 1.98, 2.05);
-
   // Grand Floor-to-Ceiling Bookshelf & Library
-  box(teakMat, 0.45, 2.8, 2.2, -2.4, 1.55, 5.0); // Bookshelf frame
+  box(teakMat, 0.45, 2.8, 2.2, -1.6, 1.55, 5.0); // Bookshelf frame
   for (const sy of [0.65, 1.2, 1.75, 2.3]) {
-    box(teakMat, 0.42, 0.06, 2.15, -2.4, sy, 5.0); // Shelves
+    box(teakMat, 0.42, 0.06, 2.15, -1.6, sy, 5.0); // Shelves
   }
   // Books on shelves (various colorful spines)
   const bookColors = [0x8b2635, 0x224870, 0x2e6b35, 0xcca43b, 0x5e3023, 0x3d5a80];
   for (let i = 0; i < 8; i++) {
     const bMat = new THREE.MeshStandardMaterial({ color: bookColors[i % bookColors.length], roughness: 0.8 });
-    box(bMat, 0.26, 0.32, 0.08, -2.4, 0.85, 4.2 + i * 0.18);
-    box(bMat, 0.26, 0.36, 0.09, -2.4, 1.4, 4.3 + i * 0.17);
-    box(bMat, 0.26, 0.3, 0.07, -2.4, 1.95, 4.1 + i * 0.2);
+    box(bMat, 0.26, 0.32, 0.08, -1.6, 0.85, 4.2 + i * 0.18);
+    box(bMat, 0.26, 0.36, 0.09, -1.6, 1.4, 4.3 + i * 0.17);
+    box(bMat, 0.26, 0.3, 0.07, -1.6, 1.95, 4.1 + i * 0.2);
   }
   // Trailing Pothos plant on top shelf
   const plantPot = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.09, 0.18, 8), potClayMat);
-  plantPot.position.set(-2.4, 2.45, 5.8);
+  plantPot.position.set(-1.6, 2.45, 5.8);
   g.add(plantPot);
   const plantLeaves = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6), plantLeafMat);
   plantLeaves.scale.set(1.2, 0.8, 1.2);
-  plantLeaves.position.set(-2.4, 2.62, 5.8);
+  plantLeaves.position.set(-1.6, 2.62, 5.8);
   g.add(plantLeaves);
 
   // ─── 6. Master Bedroom Suite (North-West: X: -6 to -2, Z: -6 to 0) ──
@@ -505,22 +462,16 @@ export function createHouse() {
   finial2.position.set(0, rY + 0.95, 0);
   g.add(finial2);
 
-  // ─── 13. Dynamic Interior Warm Lighting ──────────────────────────
-  const lampShade = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.28, 0.38, 0.35, 10),
-    new THREE.MeshStandardMaterial({ color: 0xffebc2, emissive: 0xffbe6b, emissiveIntensity: 0.25 }));
-  lampShade.position.set(0, 2.9, 0);
-  g.add(lampShade);
-
-  const mainLight = new THREE.PointLight(0xffcaa0, 0, 22, 1.8);
-  mainLight.position.set(0, 2.8, 0);
-  mainLight.castShadow = true;
-  mainLight.shadow.bias = -0.002;
-  g.add(mainLight);
-
-  g.userData.lampShade = lampShade;
-  g.userData.light = mainLight;
-
-  g.position.set(SPOTS.house.x, SPOTS.house.h, SPOTS.house.z);
-  return g;
+  // ─── 13. Lamps and collision ─────────────────────────────────────
+  const H = SPOTS.house;
+  g.position.set(H.x, H.h, H.z);
+  for (const [x, z] of [[-4, 3], [-4, -3.5], [4, 3], [4, -3.5], [0, 0]]) addLamp(H.x + x, H.h + 2.9, H.z + z, { when: 'indoor', reach: 10, power: 13 });
+  addLamp(H.x, H.h + 2.9, H.z + 8, { reach: 10, power: 13 });
+  // walls and furniture block the way; floors, rugs, beams and roofs don't
+  g.updateMatrixWorld(true);
+  const b = new THREE.Box3(), floor = H.h + 0.22;
+  g.children.forEach(m => { b.setFromObject(m); if (b.max.y > floor + 0.38 && b.min.y < floor + 1.3 && b.min.y > floor - 0.5) addSolid([b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]); });
+  addTop([H.x - 6.6, H.h, H.z - 6.6, H.x + 6.6, floor, H.z + 6.6]);
+  addTop([H.x - 4.7, H.h, H.z + 6.4, H.x + 4.7, H.h + 0.2, H.z + 9.25]);
+  return batch(g);
 }

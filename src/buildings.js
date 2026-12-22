@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { terrainHeightAt } from './terrain.js';
 
 export const MODULE_DEFS = {
-  wall:  { size: [2, 2.4, 0.25], yOff: 1.2,  color: 0xe8e4da },
+  wall:  { size: [2, 2.4, 0.25], yOff: 1.2,  color: 0xf1e6d2 },
   floor: { size: [2, 0.2, 2],    yOff: 0.1,  color: 0xb08454 },
-  roof:  { size: [2.2, 0.3, 2.2], yOff: 2.7, color: 0x33393f },
+  roof:  { size: [2.2, 0.3, 2.2], yOff: 2.7, color: 0xb3532e },
 };
 export const GRID = 2;
 export const modules = []; // {type, x, z, mesh}
@@ -14,8 +14,8 @@ export const snap = v => Math.round(v / GRID) * GRID;
 
 export function makeModuleMesh(type, ghost = false) {
   const d = MODULE_DEFS[type];
-  const mat = new THREE.MeshStandardMaterial({
-    color: d.color, roughness: 0.8, transparent: ghost, opacity: ghost ? 0.5 : 1,
+  const mat = new THREE.MeshLambertMaterial({
+    color: d.color, transparent: ghost, opacity: ghost ? 0.5 : 1,
   });
   const m = new THREE.Mesh(new THREE.BoxGeometry(...d.size), mat);
   m.castShadow = m.receiveShadow = !ghost;
